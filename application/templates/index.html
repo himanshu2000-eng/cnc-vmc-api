@@ -1,0 +1,7 @@
+<script>
+	    const eventSource = new EventSource("/notifications");
+	        eventSource.onmessage = function(event) {
+			        console.log("New notification:", event.data);
+			    };
+</script>
+

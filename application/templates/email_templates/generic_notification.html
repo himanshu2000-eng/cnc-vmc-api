@@ -1,0 +1,15 @@
+{% extends "email_templates/base_email.html" %}
+
+{% block content %}
+    <br>
+    <strong>Dear {{ company_name }},</strong>
+
+    <p>{{ message }}</p>
+
+    <p>If you have any questions or need assistance, feel free to contact our support team.</p>
+
+    <p>Thank you for choosing {{ company_name }}.</p>
+
+    <br>
+    <strong>{{ company_name }} Team</strong><br>
+{% endblock %}

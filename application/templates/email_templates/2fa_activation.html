@@ -1,0 +1,12 @@
+{% extends "email_templates/base_email.html" %}
+
+{% block content %}
+    <br>
+    <strong>Dear {{name}},</strong>
+    <p>We’re happy to inform you that <strong>Two-Factor Authentication (2FA)</strong> has been successfully enabled on your account.</p>
+    <p>This extra layer of security helps protect your account from unauthorized access. From now on, you will be required to enter a verification code in addition to your password when logging in.</p>
+    <p>If you did not enable 2FA or suspect any suspicious activity, please contact our support team immediately.</p>
+
+    <strong>Stay Secure,</strong><br>
+    <strong>{{ company_name }} Team</strong><br>
+{% endblock %}

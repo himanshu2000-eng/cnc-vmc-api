@@ -1,0 +1,47 @@
+version: 1
+disable_existing_loggers: false
+
+formatters:
+  default:
+    format: "%(asctime)s [%(levelname)s] %(name)s: %(message)s"
+    datefmt: "%Y-%m-%d %H:%M:%S"
+
+  access:
+    format: "%(asctime)s %(message)s"
+    datefmt: "%Y-%m-%d %H:%M:%S"
+
+handlers:
+  default:
+    class: logging.handlers.TimedRotatingFileHandler
+    formatter: default
+    filename: logs/Error/error.log
+    when: midnight
+    interval: 1
+    backupCount: 30
+    utc: true
+    encoding: utf-8
+
+  access:
+    class: logging.handlers.TimedRotatingFileHandler
+    formatter: access
+    filename: logs/Access/access.log
+    when: midnight
+    interval: 1
+    backupCount: 30
+    utc: true
+    encoding: utf-8
+
+loggers:
+  uvicorn.error:
+    level: INFO
+    handlers: [default, access]
+    propagate: false
+
+  uvicorn.access:
+    level: INFO
+    handlers: [access]
+    propagate: false
+
+root:
+  level: INFO
+  handlers: [access]
