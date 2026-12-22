@@ -7,6 +7,7 @@ from typing import Optional
 import asyncpg
 import redis.asyncio as redis
 from config import cache_redis_url, cache_default_timeout, redis_cache_records_limit
+from utils.db_utils import parse_database_url
 
 cache = redis.from_url(
     cache_redis_url,
@@ -87,6 +88,7 @@ async def invalidate_audit_logs_cache(industry_id: Optional[int] = None) -> int:
 async def listen_audit_log_cache_invalidation(db_url: str) -> None:
     """Listen to PostgreSQL 'audit_log_changed' notifications to evict audit cache after DB triggers commit."""
     loop = asyncio.get_running_loop()
+    db_params = parse_database_url(db_url)
 
     def _handle_notify(_conn, _pid, _channel, payload: str) -> None:
         raw = (payload or "").strip().lower()
@@ -96,7 +98,13 @@ async def listen_audit_log_cache_invalidation(db_url: str) -> None:
     while True:
         conn: Optional[asyncpg.Connection] = None
         try:
-            conn = await asyncpg.connect(db_url)
+            conn = await asyncpg.connect(
+                user=db_params["user"],
+                password=db_params["password"],
+                host=db_params["host"],
+                port=db_params["port"],
+                database=db_params["database"],
+            )
             await conn.add_listener("audit_log_changed", _handle_notify)
             while not conn.is_closed():
                 await asyncio.sleep(30)

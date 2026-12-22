@@ -44,6 +44,14 @@ class GeneralLedgerFilterRequest(BaseModel):
         ),
         examples=[[6, 7]],
     )
+    branch_id: Optional[int] = Field(
+        default=None,
+        description="Optional single Branch ID filter within the selected industry.",
+    )
+    branch_ids: Optional[List[int]] = Field(
+        default=None,
+        description="Optional list of Branch IDs to filter within the selected industries.",
+    )
     company_id: Optional[int] = Field(
         default=None,
         description="Restrict to the Industries of this Fuel Company (intersected with access).",

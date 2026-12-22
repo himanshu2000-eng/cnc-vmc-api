@@ -22,6 +22,11 @@ AWS_SECRET_KEY = getattr(config, "AWS_SECRET_KEY", "")
 AWS_REGION = getattr(config, "AWS_REGION", "")
 AWS_S3_ENDPOINT_URL = getattr(config, "AWS_S3_ENDPOINT_URL", "")
 AWS_S3_MAX_POOL_CONNECTIONS = int(getattr(config, "AWS_S3_MAX_POOL_CONNECTIONS", 50) or 50)
+R2_ACCOUNT_ID = getattr(config, "R2_ACCOUNT_ID", "")
+R2_BUCKET = getattr(config, "R2_BUCKET", "")
+R2_ACCESS_KEY_ID = getattr(config, "R2_ACCESS_KEY_ID", "")
+R2_SECRET_ACCESS_KEY = getattr(config, "R2_SECRET_ACCESS_KEY", "")
+R2_ENDPOINT_URL = getattr(config, "R2_ENDPOINT_URL", "")
 
 error_logger = logging.getLogger("uvicorn.error")
 
@@ -200,8 +205,60 @@ class S3Storage(BaseStorage):
         await client.delete_object(Bucket=AWS_S3_BUCKET, Key=file_path)
 
 
+class R2Storage(S3Storage):
+    """Cloudflare R2-based storage implementation (S3-compatible API)."""
+
+    def __init__(self):
+        super().__init__()
+        self._bucket = R2_BUCKET
+        self._access_key = R2_ACCESS_KEY_ID
+        self._secret_key = R2_SECRET_ACCESS_KEY
+        self._region = "auto"
+        self._endpoint_url = R2_ENDPOINT_URL or (
+            f"https://{R2_ACCOUNT_ID}.r2.cloudflarestorage.com" if R2_ACCOUNT_ID else None
+        )
+
+    async def _get_client(self):
+        if self._client is not None:
+            return self._client
+
+        async with self._get_lock():
+            if self._client is None:
+                context = self._session.client(
+                    "s3",
+                    aws_access_key_id=self._access_key or None,
+                    aws_secret_access_key=self._secret_key or None,
+                    region_name=self._region,
+                    endpoint_url=self._endpoint_url,
+                    config=BotoCoreConfig(max_pool_connections=AWS_S3_MAX_POOL_CONNECTIONS),
+                )
+                self._client = await context.__aenter__()
+                self._client_context = context
+
+        return self._client
+
+    async def save_file(self, file_content, file_path):
+        client = await self._get_client()
+        await client.put_object(Bucket=self._bucket, Key=file_path, Body=file_content)
+        return file_path
+
+    async def get_file(self, file_path):
+        client = await self._get_client()
+        response = await client.get_object(Bucket=self._bucket, Key=file_path)
+        return await response["Body"].read()
+
+    async def delete_file(self, file_path):
+        client = await self._get_client()
+        await client.delete_object(Bucket=self._bucket, Key=file_path)
+
+
 # Select storage type
-storage = S3Storage() if STORAGE_TYPE == "s3" else LocalStorage()
+if STORAGE_TYPE == "r2":
+    storage = R2Storage()
+elif STORAGE_TYPE == "s3":
+    storage = S3Storage()
+else:
+    storage = LocalStorage()
 
 
 async def init_attachment_storage():

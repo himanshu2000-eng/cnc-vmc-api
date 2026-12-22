@@ -1,0 +1,20 @@
+{% extends "email_templates/base_email.html" %}
+
+{% block content %}
+    <br>
+    <strong>Dear {{ name }},</strong>
+
+    <p>We would like to inform you that a debit transaction has been successfully processed from your wallet.</p>
+
+    <p>
+        <strong>Transaction Details:</strong><br>
+        Amount: <strong>{{ amount }} {{ currency }}</strong><br>
+        Date: <strong>{{ date }}</strong>
+    </p>
+
+    <p>If you did not authorize this transaction, please contact our support team immediately.</p>
+
+    <br>
+    <strong>Thank you for using {{ company_name }},</strong><br>
+    <strong>{{ company_name }} Team</strong><br>
+{% endblock %}

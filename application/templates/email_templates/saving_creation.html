@@ -1,0 +1,30 @@
+{% extends "email_templates/base_email.html" %}
+
+{% block content %}
+<br>
+<strong>Dear {{name}},</strong>
+
+<p>
+    Your saving wallet for <strong>{{currency_name}}</strong> currency has been successfully created.
+</p>
+
+<p>
+    This wallet offers an interest rate of <strong>{{interest}}%</strong> for a tenure of <strong>{{tenure}} years</strong>.
+</p>
+
+<p>
+    Interest earnings will begin once you deposit funds into your saving wallet.
+</p>
+
+<p>
+    We encourage you to start depositing and make the most of your savings.
+</p>
+
+<p>
+    If you have any questions or need assistance, our support team is always here to help.
+</p>
+
+<br>
+<strong>Best regards,</strong><br>
+<strong>{{ company_name }} Team</strong><br>
+{% endblock %}

@@ -6,18 +6,25 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from time import monotonic
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    HTTPException,
+    Request,
+    Response,
+)
 from pydantic import BaseModel, Field, SecretStr
 
 from application.models.mobile_users import (
     authenticate_user,
     change_password,
     send_reset_link,
-    setup_admin_factor,
     verify_admin_factor,
 )
 from config import CLOUDFLARE_TURNSTILE_SECRET_KEY, ProjectConfig
-from services.crypto_service import encrypt_data
+from services.crypto_service import decrypt_data, encrypt_data
+from services.db_service import DatabaseHandler
 
 router = APIRouter(prefix="/browser-auth", tags=["Admin sign-in"])
 
@@ -77,8 +84,32 @@ async def browser_config() -> dict:
     return {"site_key": os.getenv("TURNSTILE_SITE_KEY", "")}
 
 
+ATTACHMENT_COOKIE = "nexora_attachment_session"
+ATTACHMENT_PATH = "/api/attachments/"
+
+
+def signed_in(request: Request, response: Response, token: str) -> dict:
+    # Browser image requests cannot send the Angular auth-token header.
+    response.set_cookie(ATTACHMENT_COOKIE, token, path=ATTACHMENT_PATH, httponly=True,
+                        secure=request.url.scheme == "https", samesite="strict")
+    return {"login_token": token}
+
+
+@router.post("/logout")
+async def logout(request: Request, response: Response) -> dict:
+    response.delete_cookie(ATTACHMENT_COOKIE, path=ATTACHMENT_PATH)
+    token = request.headers.get("auth-token")
+    if token:
+        try:
+            value = decrypt_data(token)
+        except (ValueError, TypeError):
+            return {"status": True}
+        await DatabaseHandler.execute_query("DELETE FROM login_token WHERE token=$1", params=[value])
+    return {"status": True}
+
+
 @router.post("/login", dependencies=[Depends(limit_requests)])
-async def browser_login(body: LoginInput) -> dict:
+async def browser_login(body: LoginInput, request: Request, response: Response) -> dict:
     require_captcha(body.turnstile_token)
     result = await authenticate_user({
         "email": encrypt_data(body.email.strip()), "password": encrypt_data(body.password.get_secret_value()),
@@ -86,22 +117,20 @@ async def browser_login(body: LoginInput) -> dict:
     })
     if not result.get("status") or str(result.get("type")).lower() != "admin" or not result.get("id"):
         raise HTTPException(401, "Check your administrator email and password.")
+    if result.get("login_token"):
+        return signed_in(request, response, result["login_token"])
     now = monotonic()
     while challenges and next(iter(challenges.values())).expires <= now:
         challenges.popitem(last=False)
     if len(challenges) >= 2048:
         raise HTTPException(429, "Too many pending sign-ins.")
-    activate = not result.get("2fa")
-    setup = await setup_admin_factor({"user_id": result["id"]}) if activate else {}
-    if activate and not setup.get("token"):
-        raise HTTPException(503, "Could not start authenticator setup.")
     key = secrets.token_urlsafe(32)
-    challenges[key] = Challenge(result["id"], activate, setup.get("token", ""), monotonic() + 300)
-    return {"challenge": key, "activate": activate, "qr_code": setup.get("qr_code")}
+    challenges[key] = Challenge(result["id"], False, "", monotonic() + 300)
+    return {"challenge": key, "activate": False, "qr_code": None, "user_id": result["id"]}
 
 
 @router.post("/verify", dependencies=[Depends(limit_requests)])
-async def browser_verify(body: FactorInput) -> dict:
+async def browser_verify(body: FactorInput, request: Request, response: Response) -> dict:
     challenge = challenges.pop(body.challenge, None)
     if challenge is None or challenge.expires <= monotonic():
         raise HTTPException(401, "Sign in again to start a new challenge.")
@@ -115,7 +144,7 @@ async def browser_verify(body: FactorInput) -> dict:
         if challenge.attempts < 5:
             challenges[body.challenge] = challenge
         raise HTTPException(401, "Check the verification code or sign in again.")
-    return {"login_token": result["login_token"]}
+    return signed_in(request, response, result["login_token"])
 
 
 @router.post("/forgot", dependencies=[Depends(limit_requests)])

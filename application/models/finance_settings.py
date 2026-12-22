@@ -6,7 +6,6 @@ from services.log_service import log_api_activity
 
 from application.schemas.request.settings import EditAccountSettingsRequest
 
-from application.models.mobile_users import admin_login_required, get_auth_dictionary
 
 import json
 

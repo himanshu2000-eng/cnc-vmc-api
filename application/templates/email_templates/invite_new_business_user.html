@@ -1,0 +1,21 @@
+{% extends "email_templates/base_email.html" %}
+
+{% block content %}
+    <br>
+    <strong>Dear {{ name }},</strong>
+
+    <p>Welcome to {{ com_name }}!</p>
+
+    <p>You have been invited to join our platform as a business user. To complete your account setup and access your dashboard, please set your password using the button below:</p>
+
+    <a style="background-color:#102833;padding:8px 16px;text-decoration:none;color:#fff;border-radius:5px;font-size:13px" href="{{ url }}">
+        Set Your Password
+    </a>
+
+    <p>This link will remain valid for the next 24 hours. Once your password is set, you will be able to log in and begin using your {{ com_name }} business account.</p>
+
+    <p>If you did not expect this invitation or believe it was sent in error, please disregard this email or contact our support team immediately.</p>
+
+    <strong>Thank you,</strong><br>
+    <strong>{{ company_name }} Team</strong><br>
+{% endblock %}

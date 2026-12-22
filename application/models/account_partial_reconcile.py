@@ -1,6 +1,6 @@
 from sqlalchemy import CheckConstraint, Column, DateTime, ForeignKey, Integer, Numeric, func, text
-
 from application import Base
+
 
 class account_partial_reconcile(Base):
     __tablename__ = 'account_partial_reconcile'
@@ -17,5 +17,6 @@ class account_partial_reconcile(Base):
         CheckConstraint('debit_move_line_id != credit_move_line_id', name='chk_partial_reconcile_distinct_lines'),
         CheckConstraint('amount > 0', name='chk_partial_reconcile_amount_pos'),
     )
+
 
 AccountPartialReconcile = account_partial_reconcile

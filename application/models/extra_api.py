@@ -81,7 +81,7 @@ async def local_execute_query(request: Request):
             response['data'] = data
         elif isinstance(data, dict):
             response.update(data)
-        elif data is not None: 
+        elif data is not None:
             response['data'] = data
     else:
         response.update({'code': 1, 'status': False})
@@ -97,3 +97,144 @@ async def delete_cache(request: Request):
     return {'message':'DONE'}
 
 
+@router.get('/run-invoice-reminder-cron', include_in_schema=False)
+@require_allowed_ip
+@log_api_activity("Extra", "RunInvoiceReminderCron")
+async def run_invoice_reminder_cron(request: Request):
+    """
+        Input Handling:
+            Accepts optional query parameters:
+            - dry_run=true|1|yes : run the cron without sending mail or writing state.
+            - timeout=<seconds>  : subprocess timeout, clamped between 30 and 3600 (default 900).
+
+        Permission Validation:
+            Internal staging/debug route. No user login; access is restricted to
+            allowed IP addresses via @require_allowed_ip and the route is hidden
+            from the OpenAPI schema.
+
+        Execution:
+            Runs application/cron_jobs/invoice_reminder_everyday.py with the same
+            Python interpreter/venv as the API, from the API project root, using
+            an async subprocess so the FastAPI event loop is never blocked.
+            stdout and stderr are captured for the response.
+
+        Response:
+            Returns code, status, exit_code, duration_seconds, dry_run and the
+            captured output tail so staging can verify a real cron execution.
+
+        Purpose:
+            Allows testing the daily invoice reminder cron immediately after a
+            deployment without waiting for the Ubuntu crontab schedule.
+    """
+    response = {"code": 0, "status": True}
+
+    cron_path = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        "cron_jobs",
+        "invoice_reminder_everyday.py",
+    )
+    if not os.path.isfile(cron_path):
+        return {
+            "code": 1,
+            "status": False,
+            "message": f"Invoice reminder cron file not found: {cron_path}",
+        }
+
+    dry_run = str(request.query_params.get("dry_run", "")).strip().lower() in {
+        "1", "true", "yes", "y", "on",
+    }
+    try:
+        timeout_seconds = max(30, min(3600, int(request.query_params.get("timeout", "900"))))
+    except (TypeError, ValueError):
+        timeout_seconds = 900
+
+    project_root = os.path.dirname(os.path.dirname(os.path.dirname(cron_path)))
+    env = os.environ.copy()
+    env["INVOICE_REMINDER_DRY_RUN"] = "1" if dry_run else "0"
+
+    started = time.monotonic()
+    process = await asyncio.create_subprocess_exec(
+        sys.executable,
+        cron_path,
+        cwd=project_root,
+        env=env,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.STDOUT,
+        start_new_session=True,
+    )
+
+    try:
+        output, _ = await asyncio.wait_for(process.communicate(), timeout=timeout_seconds)
+    except asyncio.TimeoutError:
+        try:
+            os.killpg(os.getpgid(process.pid), signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        await process.wait()
+        return {
+            "code": 1,
+            "status": False,
+            "message": f"Invoice reminder cron timed out after {timeout_seconds} seconds.",
+            "dry_run": dry_run,
+        }
+
+    duration_seconds = round(time.monotonic() - started, 2)
+    output_text = (output or b"").decode("utf-8", errors="replace")
+
+    parsed_summary = None
+    log_lines = []
+    for raw_line in output_text.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if line.startswith("SUMMARY_JSON:"):
+            try:
+                parsed_summary = json.loads(line[len("SUMMARY_JSON:"):])
+            except ValueError:
+                pass
+            continue
+        log_lines.append(line)
+
+    if parsed_summary and isinstance(parsed_summary, dict):
+        counts = parsed_summary.get("summary") or {}
+        if process.returncode != 0:
+            msg = "Invoice reminder cron failed."
+        elif dry_run:
+            msg = (
+                f"Dry run complete: {counts.get('would_send', 0)} reminder(s) would send, "
+                f"{counts.get('failed', 0)} failed."
+            )
+        else:
+            msg = (
+                f"Sent {counts.get('sent', 0)} reminder email(s), "
+                f"{counts.get('failed', 0)} failed."
+            )
+
+        response.update({
+            "message": msg,
+            "exit_code": process.returncode,
+            "duration_seconds": duration_seconds,
+            "dry_run": dry_run,
+            "summary": counts,
+            "sent_to": parsed_summary.get("sent_to", []),
+            "would_send_to": parsed_summary.get("would_send_to", []),
+            "failed": parsed_summary.get("failed", []),
+            "skipped": parsed_summary.get("skipped", []),
+            "logs": log_lines[-100:],
+        })
+    else:
+        response.update({
+            "message": (
+                "Invoice reminder cron completed successfully."
+                if process.returncode == 0
+                else "Invoice reminder cron failed."
+            ),
+            "exit_code": process.returncode,
+            "duration_seconds": duration_seconds,
+            "dry_run": dry_run,
+            "logs": log_lines[-100:],
+        })
+
+    if process.returncode != 0:
+        response.update({"code": 1, "status": False})
+    return response

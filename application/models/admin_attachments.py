@@ -16,15 +16,13 @@ class Attachments(Base):
     checksum = Column(String(64), nullable=True)
     res_model_id = Column(Integer, ForeignKey('models.id'), nullable=True)  # Foreign key to models table
     res_id = Column(Integer, nullable=True)  # Associated model ID
-
-    # Platform accounting fields.
-    move_id = Column(Integer, ForeignKey('account_move.id'), nullable=True)
-    payment_id = Column(Integer, ForeignKey('account_payment.id'), nullable=True, index=True)
-    transaction_id = Column(Integer, nullable=True, index=True)
-    payment_history_id = Column(Integer, nullable=True, index=True)
-    product_payment_history_id = Column(Integer, nullable=True, index=True)
-    browser_sale_id = Column(Integer, nullable=True, index=True)
-    browser_payment_history_id = Column(Integer, nullable=True, index=True)
+    move_id = Column(Integer, ForeignKey("account_move.id"), nullable=True)  # Foreign key to account_move table
+    payment_id = Column(Integer, ForeignKey("account_payment.id"), nullable=True, index=True)  # Foreign key to account_payment table
+    transaction_id = Column(Integer, nullable=True, index=True)  # Foreign key to fuel_shift_transaction table
+    payment_history_id = Column(Integer, nullable=True, index=True)  # Foreign key to fuel_shift_payment_history table
+    product_payment_history_id = Column(Integer, nullable=True, index=True)  # Foreign key to fuel_shift_product_sale_payment_history table
+    browser_sale_id = Column(Integer, nullable=True, index=True)  # Foreign key to fuel_browser_sale table
+    browser_payment_history_id = Column(Integer, nullable=True, index=True)  # Foreign key to fuel_browser_payment_history table
 
 
 

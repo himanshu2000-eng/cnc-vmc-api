@@ -1,28 +1,20 @@
 from fastapi import APIRouter, Body, Request, Depends
-
 from sqlalchemy import Boolean, Column, Date, Float, ForeignKey, Integer, String, Numeric
-
 from application import Base
-
 from services.log_service import log_api_activity
-
 from services.db_service import DatabaseHandler
-
 from services.redis_cache_managment import cache, CACHE_DEFAULT_TIMEOUT
-
 from config import ProjectConfig
-
 from application.models.mobile_users import admin_login_required, get_auth_dictionary, apply_pagination_filter
-
 from application.schemas.request.account_move_line import (
     CreateAccountMoveLineRequest,
     UpdateAccountMoveLineRequest,
     GetAccountMoveLineListRequest
 )
-
 import json
 
 router = APIRouter()
+
 
 class account_move_line(Base):
     __tablename__ = 'account_move_line'
@@ -47,9 +39,12 @@ class account_move_line(Base):
     exclude_from_invoice_tab = Column(Boolean, nullable=True, default=False)
     line_type = Column(String, nullable=True, default='product')
     tax_line_id = Column(Integer, ForeignKey("account_tax.id"), nullable=True)
-    tax_statement_id = Column(Integer, nullable=True, index=True)
+    tax_statement_id = Column(Integer, ForeignKey("tax_statement.id"), nullable=True, index=True)
+
 
 AccountMoveLine = account_move_line
+
+
 
 @router.post(
     '/create-account-move-line',
@@ -112,6 +107,7 @@ async def create_account_move_line(
             'message': res.get('message', 'Operation failed.')
         })
     return response
+
 
 @router.post(
     '/get-account-move-line-list',
@@ -236,6 +232,7 @@ async def get_account_move_line_list(
 
     return response
 
+
 @router.get(
     '/get-account-move-line-form/{rec_id}',
     tags=["Invoices"],
@@ -307,6 +304,7 @@ async def get_account_move_line_form(
         response.update({'code': 1, 'status': False, 'message': 'Record not found.'})
     return response
 
+
 @router.post(
     '/update-account-move-line',
     tags=["Invoices"],
@@ -367,6 +365,7 @@ async def update_account_move_line(
             'message': res.get('message', 'Operation failed.')
         })
     return response
+
 
 @router.get(
     '/delete-account-move-line/{rec_id}',

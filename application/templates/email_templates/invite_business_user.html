@@ -1,0 +1,21 @@
+{% extends "email_templates/base_email.html" %}
+
+{% block content %}
+    <br>
+    <strong>Dear {{ name }},</strong>
+
+    <p>You have been invited to join {{ company_name }} as a valued business partner.</p>
+
+    <p>To accept this invitation and complete your business account setup, please click the button below:</p>
+
+    <a style="background-color:#0F2731;padding:8px 16px;text-decoration:none;color:#fff;border-radius:5px;font-size:13px" href="{{ url }}">
+        Accept Invitation
+    </a>
+
+    <p>This link will redirect you to the {{ company_name }} portal where you can proceed with activation.</p>
+
+    <p>If you were not expecting this invitation or believe it was sent in error, you may safely disregard this email.</p>
+
+    <strong>Thank you,</strong><br>
+    <strong>{{ company_name }} Team</strong><br>
+{% endblock %}

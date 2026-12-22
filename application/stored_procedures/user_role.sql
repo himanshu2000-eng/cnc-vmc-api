@@ -31,7 +31,7 @@ CREATE OR REPLACE PROCEDURE public.create_user_role(
     INOUT result json)
 LANGUAGE 'plpgsql'
 AS $BODY$
-DECLARE 
+DECLARE
     local_result JSON := result;
     v_name VARCHAR := (local_result->>'name')::VARCHAR;
     v_industry_id INT := (local_result->>'industry_id')::INT;
@@ -40,7 +40,7 @@ DECLARE
     v_admin_master BOOLEAN := COALESCE((local_result->>'admin_manage_master_data')::BOOLEAN, false);
     v_admin_sub BOOLEAN := COALESCE((local_result->>'admin_manage_subscription')::BOOLEAN, false);
     v_admin_settings BOOLEAN := COALESCE((local_result->>'admin_manage_settings')::BOOLEAN, false);
-    
+
     v_client_users BOOLEAN := COALESCE((local_result->>'client_manage_users')::BOOLEAN, false);
     v_client_roles BOOLEAN := COALESCE((local_result->>'client_manage_roles')::BOOLEAN, false);
     v_client_operation BOOLEAN := COALESCE((local_result->>'client_manage_operation')::BOOLEAN, false);
@@ -67,9 +67,9 @@ BEGIN
     END IF;
 
     IF EXISTS (
-        SELECT 1 FROM user_role 
-        WHERE LOWER(name) = LOWER(v_name) 
-          AND type_id = admin_type_id 
+        SELECT 1 FROM user_role
+        WHERE LOWER(name) = LOWER(v_name)
+          AND type_id = admin_type_id
           AND (
             (v_industry_id IS NULL AND industry_id IS NULL)
             OR (v_industry_id IS NOT NULL AND industry_id = v_industry_id)
@@ -127,7 +127,7 @@ CREATE OR REPLACE PROCEDURE public.get_user_role(
     INOUT result json)
 LANGUAGE 'plpgsql'
 AS $BODY$
-DECLARE 
+DECLARE
     local_result JSON := result;
     v_id INT := (local_result->>'id')::INT;
     v_search VARCHAR := (local_result->>'search_word')::VARCHAR;
@@ -198,7 +198,7 @@ CREATE OR REPLACE PROCEDURE public.update_user_role(
     INOUT result json)
 LANGUAGE 'plpgsql'
 AS $BODY$
-DECLARE 
+DECLARE
     local_result JSON := result;
     v_id INT := (local_result->>'id')::INT;
     v_name VARCHAR := (local_result->>'name')::VARCHAR;
@@ -269,7 +269,7 @@ CREATE OR REPLACE PROCEDURE public.delete_user_role(
     INOUT result json)
 LANGUAGE 'plpgsql'
 AS $BODY$
-DECLARE 
+DECLARE
     local_result JSON := result;
     v_id INT := (local_result->>'rec_id')::INT;
     admin_type_id INT;
@@ -343,9 +343,9 @@ BEGIN
     END IF;
 
     IF EXISTS (
-        SELECT 1 FROM user_role 
-        WHERE LOWER(name) = LOWER(v_name) 
-          AND type_id = client_type_id 
+        SELECT 1 FROM user_role
+        WHERE LOWER(name) = LOWER(v_name)
+          AND type_id = client_type_id
           AND (
             (v_industry_id IS NULL AND industry_id IS NULL)
             OR (v_industry_id IS NOT NULL AND industry_id = v_industry_id)
@@ -378,6 +378,7 @@ BEGIN
         client_view_payment_types, client_manage_payment_types,
         -- Configuration
         client_view_configuration, client_manage_configuration,
+        client_view_branches, client_manage_branches,
         -- Operation
         client_manage_operation, client_view_fuel_prices, client_manage_fuel_prices, client_view_nozzle_reading, client_view_tank_operation, client_manage_tank_operation,
         -- Transaction
@@ -447,6 +448,8 @@ BEGIN
         COALESCE((local_result->>'client_manage_payment_types')::BOOLEAN, false),
         COALESCE((local_result->>'client_view_configuration')::BOOLEAN, false),
         COALESCE((local_result->>'client_manage_configuration')::BOOLEAN, false),
+        COALESCE((local_result->>'client_view_branches')::BOOLEAN, false),
+        COALESCE((local_result->>'client_manage_branches')::BOOLEAN, false),
         COALESCE((local_result->>'client_manage_operation')::BOOLEAN, false),
         COALESCE((local_result->>'client_view_fuel_prices')::BOOLEAN, false),
         COALESCE((local_result->>'client_manage_fuel_prices')::BOOLEAN, false),
@@ -672,6 +675,8 @@ BEGIN
         client_manage_payment_types = COALESCE((local_result->>'client_manage_payment_types')::BOOLEAN, client_manage_payment_types),
         client_view_configuration = COALESCE((local_result->>'client_view_configuration')::BOOLEAN, client_view_configuration),
         client_manage_configuration = COALESCE((local_result->>'client_manage_configuration')::BOOLEAN, client_manage_configuration),
+        client_view_branches = COALESCE((local_result->>'client_view_branches')::BOOLEAN, client_view_branches),
+        client_manage_branches = COALESCE((local_result->>'client_manage_branches')::BOOLEAN, client_manage_branches),
         client_manage_operation = COALESCE((local_result->>'client_manage_operation')::BOOLEAN, client_manage_operation),
         client_view_fuel_prices = COALESCE((local_result->>'client_view_fuel_prices')::BOOLEAN, client_view_fuel_prices),
         client_manage_fuel_prices = COALESCE((local_result->>'client_manage_fuel_prices')::BOOLEAN, client_manage_fuel_prices),
@@ -762,12 +767,12 @@ BEGIN
     END IF;
 
     SELECT id INTO client_type_id FROM user_type WHERE LOWER(name) = 'client' LIMIT 1;
-    
+
     IF EXISTS (SELECT 1 FROM user_role WHERE id = v_id AND LOWER(TRIM(name)) = 'owner') THEN
         result := jsonb_build_object('code', 1, 'status', false, 'message', 'The Owner role cannot be deleted.');
         RETURN;
     END IF;
-    
+
     BEGIN
         DELETE FROM user_role WHERE id = v_id AND type_id = client_type_id;
         IF FOUND THEN
@@ -788,7 +793,7 @@ CREATE OR REPLACE PROCEDURE public.get_user_role_dropdown_list(
     INOUT result json)
 LANGUAGE 'plpgsql'
 AS $BODY$
-DECLARE 
+DECLARE
     v_records JSONB;
 BEGIN
     SELECT COALESCE(json_agg(t)::JSONB, '[]'::JSONB)
@@ -856,6 +861,8 @@ DECLARE
     -- Module 6: Configuration
     v_client_view_configuration BOOLEAN := false;
     v_client_manage_configuration BOOLEAN := false;
+    v_client_view_branches BOOLEAN := false;
+    v_client_manage_branches BOOLEAN := false;
 
     -- Module 7: Operation
     v_client_manage_operation BOOLEAN := false;
@@ -1010,6 +1017,8 @@ BEGIN
             COALESCE(client_manage_payment_types, false),
             COALESCE(client_view_configuration, false),
             COALESCE(client_manage_configuration, false),
+            COALESCE(client_view_branches, false),
+            COALESCE(client_manage_branches, false),
             COALESCE(client_manage_operation, false),
             COALESCE(client_view_fuel_prices, false),
             COALESCE(client_manage_fuel_prices, false),
@@ -1109,6 +1118,8 @@ BEGIN
             v_client_manage_payment_types,
             v_client_view_configuration,
             v_client_manage_configuration,
+            v_client_view_branches,
+            v_client_manage_branches,
             v_client_manage_operation,
             v_client_view_fuel_prices,
             v_client_manage_fuel_prices,
@@ -1186,14 +1197,6 @@ BEGIN
 
     v_access_rights := jsonb_build_array(
         jsonb_build_object(
-            'module_name', 'Layout',
-            'column', 1,
-            'permissions', jsonb_build_array(
-                jsonb_build_object('key', 'client_manage_layout', 'name', 'Manage Layout', 'is_enabled', v_client_manage_layout, 'tooltip', 'Allows creating and modifying industry layout diagrams.'),
-                jsonb_build_object('key', 'client_view_layout', 'name', 'View Fuel Layout', 'is_enabled', v_client_view_layout, 'tooltip', 'Allows viewing live industry tank and pump layout.')
-            )
-        ),
-        jsonb_build_object(
             'module_name', 'Roles',
             'column', 1,
             'permissions', jsonb_build_array(
@@ -1226,174 +1229,35 @@ BEGIN
             )
         ),
         jsonb_build_object(
-            'module_name', 'Vehicles',
-            'column', 1,
-            'permissions', jsonb_build_array(
-                jsonb_build_object('key', 'client_manage_vehicle', 'name', 'Manage Vehicle', 'is_enabled', v_client_manage_vehicle, 'tooltip', 'Allows managing vehicles.'),
-                jsonb_build_object('key', 'client_view_vehicle', 'name', 'View Vehicle', 'is_enabled', v_client_view_vehicle, 'tooltip', 'Allows viewing registered vehicles.')
-            )
-        ),
-        jsonb_build_object(
-            'module_name', 'Browsers',
-            'column', 1,
-            'permissions', jsonb_build_array(
-                jsonb_build_object('key', 'client_manage_browsers', 'name', 'Manage Browsers', 'is_enabled', v_client_manage_browsers, 'tooltip', 'Full browser access: manage trips, transfers, loading fuel, vehicles, sales, and create/manage browser invoices.'),
-                jsonb_build_object('key', 'client_view_browsers', 'name', 'View Browsers', 'is_enabled', v_client_view_browsers, 'tooltip', 'Allows viewing browser trips, loading history, transfers, sales, and vehicles.')
-            )
-        ),
-        jsonb_build_object(
-            'module_name', 'Load Browsers',
-            'column', 2,
-            'permissions', jsonb_build_array(
-                jsonb_build_object('key', 'client_manage_load_browser', 'name', 'Manage Load Browser', 'is_enabled', v_client_manage_load_browser, 'tooltip', 'Allows editing and deleting shift browser load entries.'),
-                jsonb_build_object('key', 'client_create_load_browser', 'name', 'Create and View Own Load Browser', 'is_enabled', v_client_create_load_browser, 'tooltip', 'Allows loading fuel into browsers inside shift/quick actions and viewing own load entries.'),
-                jsonb_build_object('key', 'client_view_own_load_browser', 'name', 'View Own Load Browser', 'is_enabled', v_client_view_own_load_browser, 'tooltip', 'Allows viewing own browser loading entries inside shift.'),
-                jsonb_build_object('key', 'client_view_all_load_browser', 'name', 'View All Load Browser', 'is_enabled', v_client_view_all_load_browser, 'tooltip', 'Allows viewing all shift browser loading entries.'),
-                jsonb_build_object('key', 'client_load_browser_must_be_shift_member', 'name', 'Must Be Member of Shift', 'is_enabled', v_client_load_browser_must_be_shift_member, 'tooltip', 'Requires user to be an active assigned member of the shift to load browsers.')
-            )
-        ),
-        jsonb_build_object(
-            'module_name', 'Browser Sales',
-            'column', 1,
-            'permissions', jsonb_build_array(
-                jsonb_build_object('key', 'client_manage_browser_sale', 'name', 'Manage Browser Sale', 'is_enabled', v_client_manage_browser_sale, 'tooltip', 'Allows recording, editing, and deleting public and debit browser sales without creating invoices.'),
-                jsonb_build_object('key', 'client_view_browser_sale', 'name', 'View Browser Sale', 'is_enabled', v_client_view_browser_sale, 'tooltip', 'Allows viewing browser trips and public/debit sales history without creating invoices.')
-            )
-        ),
-        jsonb_build_object(
             'module_name', 'Products',
             'column', 1,
             'permissions', jsonb_build_array(
-                jsonb_build_object('key', 'client_manage_products', 'name', 'Manage Products', 'is_enabled', v_client_manage_products, 'tooltip', 'Allows managing products, fuel types, and stock history.'),
-                jsonb_build_object('key', 'client_view_products', 'name', 'View Products', 'is_enabled', v_client_view_products, 'tooltip', 'Allows viewing product list, fuel types, and stock details.')
+                jsonb_build_object('key', 'client_manage_products', 'name', 'Manage Products', 'is_enabled', v_client_manage_products, 'tooltip', 'Allows managing product categories, products, and stock moves.'),
+                jsonb_build_object('key', 'client_view_products', 'name', 'View Products', 'is_enabled', v_client_view_products, 'tooltip', 'Allows viewing product categories, products, and stock details.')
             )
         ),
         jsonb_build_object(
-            'module_name', 'Fuel Types',
+            'module_name', 'Payment Methods',
             'column', 1,
             'permissions', jsonb_build_array(
-                jsonb_build_object('key', 'client_manage_fuel_types', 'name', 'Manage Fuel Types', 'is_enabled', v_client_manage_fuel_types, 'tooltip', 'Allows managing fuel types.'),
-                jsonb_build_object('key', 'client_view_fuel_types', 'name', 'View Fuel Types', 'is_enabled', v_client_view_fuel_types, 'tooltip', 'Allows viewing fuel types.')
+                jsonb_build_object('key', 'client_manage_payment_types', 'name', 'Manage Payment Methods', 'is_enabled', v_client_manage_payment_types, 'tooltip', 'Allows managing payment methods.'),
+                jsonb_build_object('key', 'client_view_payment_types', 'name', 'View Payment Methods', 'is_enabled', v_client_view_payment_types, 'tooltip', 'Allows viewing payment methods.')
             )
         ),
         jsonb_build_object(
-            'module_name', 'Shift Types',
+            'module_name', 'Branches',
             'column', 1,
             'permissions', jsonb_build_array(
-                jsonb_build_object('key', 'client_manage_shift_types', 'name', 'Manage Shift Types', 'is_enabled', v_client_manage_shift_types, 'tooltip', 'Allows managing shift types.'),
-                jsonb_build_object('key', 'client_view_shift_types', 'name', 'View Shift Types', 'is_enabled', v_client_view_shift_types, 'tooltip', 'Allows viewing shift types.')
+                jsonb_build_object('key', 'client_manage_branches', 'name', 'Manage Branches', 'is_enabled', v_client_manage_branches, 'tooltip', 'Allows managing branch details for the industry.'),
+                jsonb_build_object('key', 'client_view_branches', 'name', 'View Branches', 'is_enabled', v_client_view_branches, 'tooltip', 'Allows viewing industry branches.')
             )
         ),
         jsonb_build_object(
-            'module_name', 'Payment Types',
+            'module_name', 'Configuration',
             'column', 1,
             'permissions', jsonb_build_array(
-                jsonb_build_object('key', 'client_manage_payment_types', 'name', 'Manage Payment Types', 'is_enabled', v_client_manage_payment_types, 'tooltip', 'Allows managing payment types.'),
-                jsonb_build_object('key', 'client_view_payment_types', 'name', 'View Payment Types', 'is_enabled', v_client_view_payment_types, 'tooltip', 'Allows viewing payment types.')
-            )
-        ),
-        
-        
-          jsonb_build_object(
-            'module_name', 'Operation',
-            'column', 2,
-            'permissions', jsonb_build_array(
-                jsonb_build_object('key', 'client_manage_operation', 'name', 'Manage Operation', 'is_enabled', v_client_manage_operation, 'tooltip', 'Full access to manage all station operations.'),
-                jsonb_build_object('key', 'client_manage_fuel_prices', 'name', 'Manage Fuel Prices', 'is_enabled', v_client_manage_fuel_prices, 'tooltip', 'Allows updating daily fuel prices.'),
-                jsonb_build_object('key', 'client_view_fuel_prices', 'name', 'View Fuel Prices', 'is_enabled', v_client_view_fuel_prices, 'tooltip', 'Allows viewing daily fuel price updates.'),
-                jsonb_build_object('key', 'client_view_nozzle_reading', 'name', 'View Nozzle Reading', 'is_enabled', v_client_view_nozzle_reading, 'tooltip', 'Allows viewing nozzle meter readings.'),
-                jsonb_build_object('key', 'client_manage_tank_operation', 'name', 'Manage Tank Operation', 'is_enabled', v_client_manage_tank_operation, 'tooltip', 'Allows updating tank operations and dip measurements.'),
-                jsonb_build_object('key', 'client_view_tank_operation', 'name', 'View Tank Operation', 'is_enabled', v_client_view_tank_operation, 'tooltip', 'Allows viewing fuel tank dip readings and inventory.')
-            )
-        ),
-        jsonb_build_object(
-            'module_name', 'Shift',
-            'column', 2,
-            'permissions', jsonb_build_array(
-                jsonb_build_object('key', 'client_manage_shift', 'name', 'Manage Shift', 'is_enabled', v_client_manage_shift, 'tooltip', 'Allows starting, stopping, and editing shift assignments.'),
-                jsonb_build_object('key', 'client_view_shift_overview', 'name', 'View Shift Overview', 'is_enabled', v_client_view_shift_overview, 'tooltip', 'Allows viewing high level shift summary metrics.'),
-                jsonb_build_object('key', 'client_view_all_shift', 'name', 'View All Shift', 'is_enabled', v_client_view_all_shift, 'tooltip', 'Allows viewing shift records of all fillers across the station.'),
-                jsonb_build_object('key', 'client_view_own_shift', 'name', 'View Own Shift', 'is_enabled', v_client_view_own_shift, 'tooltip', 'Allows viewing shift records assigned to logged in user.')
-            )
-        ),
-          jsonb_build_object(
-            'module_name', 'Debit Invoice',
-            'column', 2,
-            'permissions', jsonb_build_array(
-                jsonb_build_object('key', 'client_manage_debit_invoice', 'name', 'Manage Debit Invoice', 'is_enabled', v_client_manage_debit_invoice, 'tooltip', 'Allows managing and updating debit invoices.'),
-                jsonb_build_object('key', 'client_create_debit_invoice', 'name', 'Create and View Own Debit Invoice', 'is_enabled', v_client_create_debit_invoice, 'tooltip', 'Allows generating and viewing own debit invoices.'),
-                jsonb_build_object('key', 'client_view_all_debit_invoice', 'name', 'View All Debit Invoice', 'is_enabled', v_client_view_all_debit_invoice, 'tooltip', 'Allows viewing all station debit invoices.'),
-                jsonb_build_object('key', 'client_debit_invoice_must_be_shift_member', 'name', 'Must Be Member of Shift', 'is_enabled', v_client_debit_invoice_must_be_shift_member, 'tooltip', 'Requires user to be an active assigned member of the shift for shift debit invoices.')
-            )
-        ),
-        jsonb_build_object(
-            'module_name', 'Non-Revenue Fueling',
-            'column', 2,
-            'permissions', jsonb_build_array(
-                jsonb_build_object('key', 'client_manage_non_revenue_fueling', 'name', 'Manage Non-Revenue Fueling', 'is_enabled', v_client_manage_non_revenue_fueling, 'tooltip', 'Allows editing non-revenue fueling entries.'),
-                jsonb_build_object('key', 'client_create_non_revenue_fueling', 'name', 'Create and View Own Non-Revenue Fueling', 'is_enabled', v_client_create_non_revenue_fueling, 'tooltip', 'Allows recording and viewing own non-revenue fueling entries.'),
-                jsonb_build_object('key', 'client_view_all_non_revenue_fueling', 'name', 'View All Non-Revenue Fueling', 'is_enabled', v_client_view_all_non_revenue_fueling, 'tooltip', 'Allows viewing all non-revenue fueling records.'),
-                jsonb_build_object('key', 'client_create_non_revenue_invoice', 'name', 'Create Self Use invoice', 'is_enabled', v_client_create_non_revenue_invoice, 'tooltip', 'Allows generating self-use invoices for non-revenue fueling.'),
-                jsonb_build_object('key', 'client_non_revenue_must_be_shift_member', 'name', 'Must Be Member of Shift', 'is_enabled', v_client_non_revenue_must_be_shift_member, 'tooltip', 'Requires user to be an active assigned member of the shift for non-revenue fueling.')
-            )
-        ),
-        jsonb_build_object(
-            'module_name', 'Testing Transaction',
-            'column', 2,
-            'permissions', jsonb_build_array(
-                jsonb_build_object('key', 'client_manage_testing_transaction', 'name', 'Manage Testing Transaction', 'is_enabled', v_client_manage_testing_transaction, 'tooltip', 'Allows editing and deleting shift testing transaction entries.'),
-                jsonb_build_object('key', 'client_create_testing_transaction', 'name', 'Create and View Own Test Fuel Transaction', 'is_enabled', v_client_create_testing_transaction, 'tooltip', 'Allows recording and viewing own shift test fuel transaction entries.'),
-                jsonb_build_object('key', 'client_view_testing_transaction', 'name', 'View Testing Transaction', 'is_enabled', v_client_view_testing_transaction, 'tooltip', 'Allows viewing shift testing transaction records.'),
-                jsonb_build_object('key', 'client_testing_transaction_must_be_shift_member', 'name', 'Must Be Member of Shift', 'is_enabled', v_client_testing_transaction_must_be_shift_member, 'tooltip', 'Requires user to be an active assigned member of the shift for testing transactions.')
-            )
-        ),
-        jsonb_build_object(
-            'module_name', 'Self Use Transaction',
-            'column', 2,
-            'permissions', jsonb_build_array(
-                jsonb_build_object('key', 'client_manage_self_use_transaction', 'name', 'Manage Self Use Transaction', 'is_enabled', v_client_manage_self_use_transaction, 'tooltip', 'Allows editing and deleting shift self-use transaction entries.'),
-                jsonb_build_object('key', 'client_create_self_use_transaction', 'name', 'Create and View Own Self Use Transaction', 'is_enabled', v_client_create_self_use_transaction, 'tooltip', 'Allows recording and viewing own shift self-use transaction entries.'),
-                jsonb_build_object('key', 'client_view_self_use_transaction', 'name', 'View Self Use Transaction', 'is_enabled', v_client_view_self_use_transaction, 'tooltip', 'Allows viewing shift self-use transaction records.'),
-                jsonb_build_object('key', 'client_self_use_transaction_must_be_shift_member', 'name', 'Must Be Member of Shift', 'is_enabled', v_client_self_use_transaction_must_be_shift_member, 'tooltip', 'Requires user to be an active assigned member of the shift for self-use transactions.')
-            )
-        ),
-      
-        jsonb_build_object(
-            'module_name', 'Transaction',
-            'column', 2,
-            'permissions', jsonb_build_array(
-                jsonb_build_object('key', 'client_manage_transaction', 'name', 'Manage Transaction', 'is_enabled', v_client_manage_transaction, 'tooltip', 'Allows editing or cancelling completed transactions.'),
-                jsonb_build_object('key', 'client_create_transaction', 'name', 'Create and View Own Transaction', 'is_enabled', v_client_create_transaction, 'tooltip', 'Allows entering and viewing own fuel sale transactions.'),
-                jsonb_build_object('key', 'client_view_all_transaction', 'name', 'View All Transaction', 'is_enabled', v_client_view_all_transaction, 'tooltip', 'Allows viewing all transactions across the station.'),
-                jsonb_build_object('key', 'client_transaction_must_be_shift_member', 'name', 'Must Be Member of Shift', 'is_enabled', v_client_transaction_must_be_shift_member, 'tooltip', 'Requires user to be an active assigned member of the shift for transactions.')
-            )
-        ),
-           jsonb_build_object(
-            'module_name', 'Nozzle & Collection Summary',
-            'column', 2,
-            'permissions', jsonb_build_array(
-                jsonb_build_object('key', 'client_manage_and_verify_transaction', 'name', 'Manage and Verify Transaction', 'is_enabled', v_client_manage_and_verify_transaction, 'tooltip', 'Allows verifying sales transactions against nozzle readings.'),
-                jsonb_build_object('key', 'client_view_nozzle_and_collection_summary', 'name', 'View Nozzle & Collection Summary', 'is_enabled', v_client_view_nozzle_and_collection_summary, 'tooltip', 'Allows viewing cumulative nozzle meter readings & collection summaries.')
-            )
-        ),
-        jsonb_build_object(
-            'module_name', 'Product Sale',
-            'column', 2,
-            'permissions', jsonb_build_array(
-                jsonb_build_object('key', 'client_manage_product_sale', 'name', 'Manage Product Sale', 'is_enabled', v_client_manage_product_sale, 'tooltip', 'Allows editing product sale records.'),
-                jsonb_build_object('key', 'client_create_product_sale', 'name', 'Create and View Own Product Sale', 'is_enabled', v_client_create_product_sale, 'tooltip', 'Allows recording and viewing own non-fuel product sales.'),
-                jsonb_build_object('key', 'client_view_all_product_sale', 'name', 'View All Product Sale', 'is_enabled', v_client_view_all_product_sale, 'tooltip', 'Allows viewing all product sales.'),
-                jsonb_build_object('key', 'client_product_sale_must_be_shift_member', 'name', 'Must Be Member of Shift', 'is_enabled', v_client_product_sale_must_be_shift_member, 'tooltip', 'Requires user to be an active assigned member of the shift for product sales.')
-            )
-        ),
-        jsonb_build_object(
-            'module_name', 'Cash Handover',
-            'column', 2,
-            'permissions', jsonb_build_array(
-                jsonb_build_object('key', 'client_manage_cash_handover', 'name', 'Manage Cash Handover', 'is_enabled', v_client_manage_cash_handover, 'tooltip', 'Allows verifying and managing cash handovers.'),
-                jsonb_build_object('key', 'client_create_cash_handover', 'name', 'Create and View Own Cash Handover', 'is_enabled', v_client_create_cash_handover, 'tooltip', 'Allows recording and viewing own cash handover entries.'),
-                jsonb_build_object('key', 'client_view_all_cash_handover', 'name', 'View All Cash Handover', 'is_enabled', v_client_view_all_cash_handover, 'tooltip', 'Allows viewing all cash handovers.'),
-                jsonb_build_object('key', 'client_cash_handover_must_be_shift_member', 'name', 'Must Be Member of Shift', 'is_enabled', v_client_cash_handover_must_be_shift_member, 'tooltip', 'Requires user to be an active assigned member of the shift for shift cash handovers.')
+                jsonb_build_object('key', 'client_manage_configuration', 'name', 'Manage Configuration', 'is_enabled', v_client_manage_configuration, 'tooltip', 'Allows managing branches, taxes, accounts, and payment terms.'),
+                jsonb_build_object('key', 'client_view_configuration', 'name', 'View Configuration', 'is_enabled', v_client_view_configuration, 'tooltip', 'Allows viewing configuration and branches.')
             )
         ),
         jsonb_build_object(
@@ -1402,21 +1266,21 @@ BEGIN
             'permissions', jsonb_build_array(
                 jsonb_build_object('key', 'client_manage_invoices', 'name', 'Manage Invoices', 'is_enabled', v_client_manage_invoices, 'tooltip', 'Allows managing, updating, and cancelling customer invoices.'),
                 jsonb_build_object('key', 'client_create_invoice', 'name', 'Create and View Own Invoice', 'is_enabled', v_client_create_invoice, 'tooltip', 'Allows generating and viewing own customer invoices.'),
-                jsonb_build_object('key', 'client_view_all_invoices', 'name', 'View All Invoices', 'is_enabled', v_client_view_all_invoices, 'tooltip', 'Allows viewing all customer invoices across the station.')
+                jsonb_build_object('key', 'client_view_all_invoices', 'name', 'View All Invoices', 'is_enabled', v_client_view_all_invoices, 'tooltip', 'Allows viewing all customer invoices across the industry.')
             )
         ),
         jsonb_build_object(
             'module_name', 'Bills',
-            'column', 1,
+            'column', 2,
             'permissions', jsonb_build_array(
                 jsonb_build_object('key', 'client_manage_bills', 'name', 'Manage Bills', 'is_enabled', v_client_manage_bills, 'tooltip', 'Allows managing, updating, and cancelling vendor bills.'),
                 jsonb_build_object('key', 'client_create_bill', 'name', 'Create and View Own Bill', 'is_enabled', v_client_create_bill, 'tooltip', 'Allows generating and viewing own vendor bills.'),
-                jsonb_build_object('key', 'client_view_all_bills', 'name', 'View All Bills', 'is_enabled', v_client_view_all_bills, 'tooltip', 'Allows viewing all vendor bills across the station.')
+                jsonb_build_object('key', 'client_view_all_bills', 'name', 'View All Bills', 'is_enabled', v_client_view_all_bills, 'tooltip', 'Allows viewing all vendor bills across the industry.')
             )
         ),
         jsonb_build_object(
             'module_name', 'Payments',
-            'column', 1,
+            'column', 2,
             'permissions', jsonb_build_array(
                 jsonb_build_object('key', 'client_manage_payments', 'name', 'Manage Payments', 'is_enabled', v_client_manage_payments, 'tooltip', 'Allows editing, confirming, and cancelling payments.'),
                 jsonb_build_object('key', 'client_create_payment', 'name', 'Create Payment', 'is_enabled', v_client_create_payment, 'tooltip', 'Allows recording and registering new payments.'),
@@ -1425,7 +1289,7 @@ BEGIN
         ),
         jsonb_build_object(
             'module_name', 'Chat',
-            'column', 1,
+            'column', 2,
             'permissions', jsonb_build_array(
                 jsonb_build_object('key', 'client_invite_to_chat', 'name', 'Invite To Chat', 'is_enabled', v_client_invite_to_chat, 'tooltip', 'Allows inviting users, customers, and vendors to Cloakroom chat.'),
                 jsonb_build_object('key', 'client_can_chat', 'name', 'Can Chat', 'is_enabled', v_client_can_chat, 'tooltip', 'Allows chatting with connected users, customers, and vendors in Cloakroom.')
@@ -1433,16 +1297,12 @@ BEGIN
         ),
         jsonb_build_object(
             'module_name', 'Reporting',
-            'column', 1,
+            'column', 2,
             'permissions', jsonb_build_array(
-                jsonb_build_object('key', 'client_manage_vat_report', 'name', 'Manage VAT', 'is_enabled', v_client_manage_vat_report, 'tooltip', 'Allows viewing VAT reports, ledgers, settings, and managing VAT statements.'),
                 jsonb_build_object('key', 'client_manage_gst_report', 'name', 'Manage GST', 'is_enabled', v_client_manage_gst_report, 'tooltip', 'Allows viewing GST reports, ledgers, settings, and managing GST statements.'),
-                jsonb_build_object('key', 'client_manage_partner_ledger', 'name', 'Manage Partner Ledger', 'is_enabled', v_client_manage_partner_ledger, 'tooltip', 'Allows viewing, previewing, and printing customer and vendor partner ledgers.'),
-                jsonb_build_object('key', 'client_manage_dssr_report', 'name', 'Manage DSSR', 'is_enabled', v_client_manage_dssr_report, 'tooltip', 'Allows viewing Daily Sales and Stock Register (DSSR) reports.'),
-                jsonb_build_object('key', 'client_manage_sales_register', 'name', 'Manage Sales Register', 'is_enabled', v_client_manage_sales_register, 'tooltip', 'Allows viewing consolidated daily and monthly Sales Register reports.')
+                jsonb_build_object('key', 'client_manage_partner_ledger', 'name', 'Manage Partner Ledger', 'is_enabled', v_client_manage_partner_ledger, 'tooltip', 'Allows viewing, previewing, and printing customer and vendor partner ledgers.')
             )
         )
-     
     );
 
     result := jsonb_build_object(
@@ -1452,7 +1312,7 @@ BEGIN
         'access_rights', v_access_rights
     );
 END;
-$BODY$; 
+$BODY$;
 
 
 ---------------------------- Get Client User Role Dropdown ----------------------------
@@ -1526,9 +1386,9 @@ BEGIN
     END IF;
 
     IF EXISTS (
-        SELECT 1 FROM user_role 
-        WHERE LOWER(name) = LOWER(v_name) 
-          AND type_id = client_type_id 
+        SELECT 1 FROM user_role
+        WHERE LOWER(name) = LOWER(v_name)
+          AND type_id = client_type_id
           AND is_template = TRUE
     ) THEN
         result := jsonb_build_object('code', 1, 'status', false, 'message', 'User role already exists with the same name.');
@@ -1557,6 +1417,7 @@ BEGIN
         client_view_payment_types, client_manage_payment_types,
         -- Configuration
         client_view_configuration, client_manage_configuration,
+        client_view_branches, client_manage_branches,
         -- Operation
         client_manage_operation, client_view_fuel_prices, client_manage_fuel_prices, client_view_nozzle_reading, client_view_tank_operation, client_manage_tank_operation,
         -- Transaction
@@ -1626,6 +1487,8 @@ BEGIN
         COALESCE((local_result->>'client_manage_payment_types')::BOOLEAN, false),
         COALESCE((local_result->>'client_view_configuration')::BOOLEAN, false),
         COALESCE((local_result->>'client_manage_configuration')::BOOLEAN, false),
+        COALESCE((local_result->>'client_view_branches')::BOOLEAN, false),
+        COALESCE((local_result->>'client_manage_branches')::BOOLEAN, false),
         COALESCE((local_result->>'client_manage_operation')::BOOLEAN, false),
         COALESCE((local_result->>'client_view_fuel_prices')::BOOLEAN, false),
         COALESCE((local_result->>'client_manage_fuel_prices')::BOOLEAN, false),
@@ -1813,7 +1676,7 @@ BEGIN
     UPDATE user_role
     SET name = COALESCE(NULLIF(v_name, ''), name),
         type_id = client_type_id,
-        
+
         client_view_users = COALESCE((local_result->>'client_view_users')::BOOLEAN, client_view_users),
         client_manage_users = COALESCE((local_result->>'client_manage_users')::BOOLEAN, client_manage_users),
         client_view_roles = COALESCE((local_result->>'client_view_roles')::BOOLEAN, client_view_roles),
@@ -1844,6 +1707,8 @@ BEGIN
         client_manage_payment_types = COALESCE((local_result->>'client_manage_payment_types')::BOOLEAN, client_manage_payment_types),
         client_view_configuration = COALESCE((local_result->>'client_view_configuration')::BOOLEAN, client_view_configuration),
         client_manage_configuration = COALESCE((local_result->>'client_manage_configuration')::BOOLEAN, client_manage_configuration),
+        client_view_branches = COALESCE((local_result->>'client_view_branches')::BOOLEAN, client_view_branches),
+        client_manage_branches = COALESCE((local_result->>'client_manage_branches')::BOOLEAN, client_manage_branches),
         client_manage_operation = COALESCE((local_result->>'client_manage_operation')::BOOLEAN, client_manage_operation),
         client_view_fuel_prices = COALESCE((local_result->>'client_view_fuel_prices')::BOOLEAN, client_view_fuel_prices),
         client_manage_fuel_prices = COALESCE((local_result->>'client_manage_fuel_prices')::BOOLEAN, client_manage_fuel_prices),
@@ -1934,12 +1799,12 @@ BEGIN
     END IF;
 
     SELECT id INTO client_type_id FROM user_type WHERE LOWER(name) = 'client' LIMIT 1;
-    
+
     IF EXISTS (SELECT 1 FROM user_role WHERE id = v_id AND LOWER(TRIM(name)) = 'owner') THEN
         result := jsonb_build_object('code', 1, 'status', false, 'message', 'The Owner role cannot be deleted.');
         RETURN;
     END IF;
-    
+
     BEGIN
         DELETE FROM user_role WHERE id = v_id AND type_id = client_type_id AND is_template = TRUE;
         IF FOUND THEN
@@ -2030,6 +1895,8 @@ DECLARE
     -- Module 6: Configuration
     v_client_view_configuration BOOLEAN := false;
     v_client_manage_configuration BOOLEAN := false;
+    v_client_view_branches BOOLEAN := false;
+    v_client_manage_branches BOOLEAN := false;
 
     -- Module 7: Operation
     v_client_manage_operation BOOLEAN := false;
@@ -2184,6 +2051,8 @@ BEGIN
             COALESCE(client_manage_payment_types, false),
             COALESCE(client_view_configuration, false),
             COALESCE(client_manage_configuration, false),
+            COALESCE(client_view_branches, false),
+            COALESCE(client_manage_branches, false),
             COALESCE(client_manage_operation, false),
             COALESCE(client_view_fuel_prices, false),
             COALESCE(client_manage_fuel_prices, false),
@@ -2283,6 +2152,8 @@ BEGIN
             v_client_manage_payment_types,
             v_client_view_configuration,
             v_client_manage_configuration,
+            v_client_view_branches,
+            v_client_manage_branches,
             v_client_manage_operation,
             v_client_view_fuel_prices,
             v_client_manage_fuel_prices,
@@ -2360,14 +2231,6 @@ BEGIN
 
     v_access_rights := jsonb_build_array(
         jsonb_build_object(
-            'module_name', 'Layout',
-            'column', 1,
-            'permissions', jsonb_build_array(
-                jsonb_build_object('key', 'client_manage_layout', 'name', 'Manage Layout', 'is_enabled', v_client_manage_layout, 'tooltip', 'Allows creating and modifying industry layout diagrams.'),
-                jsonb_build_object('key', 'client_view_layout', 'name', 'View Fuel Layout', 'is_enabled', v_client_view_layout, 'tooltip', 'Allows viewing live industry tank and pump layout.')
-            )
-        ),
-        jsonb_build_object(
             'module_name', 'Roles',
             'column', 1,
             'permissions', jsonb_build_array(
@@ -2400,174 +2263,35 @@ BEGIN
             )
         ),
         jsonb_build_object(
-            'module_name', 'Vehicles',
-            'column', 1,
-            'permissions', jsonb_build_array(
-                jsonb_build_object('key', 'client_manage_vehicle', 'name', 'Manage Vehicle', 'is_enabled', v_client_manage_vehicle, 'tooltip', 'Allows managing vehicles.'),
-                jsonb_build_object('key', 'client_view_vehicle', 'name', 'View Vehicle', 'is_enabled', v_client_view_vehicle, 'tooltip', 'Allows viewing registered vehicles.')
-            )
-        ),
-        jsonb_build_object(
-            'module_name', 'Browsers',
-            'column', 1,
-            'permissions', jsonb_build_array(
-                jsonb_build_object('key', 'client_manage_browsers', 'name', 'Manage Browsers', 'is_enabled', v_client_manage_browsers, 'tooltip', 'Full browser access: manage trips, transfers, loading fuel, vehicles, sales, and create/manage browser invoices.'),
-                jsonb_build_object('key', 'client_view_browsers', 'name', 'View Browsers', 'is_enabled', v_client_view_browsers, 'tooltip', 'Allows viewing browser trips, loading history, transfers, sales, and vehicles.')
-            )
-        ),
-        jsonb_build_object(
-            'module_name', 'Load Browsers',
-            'column', 2,
-            'permissions', jsonb_build_array(
-                jsonb_build_object('key', 'client_manage_load_browser', 'name', 'Manage Load Browser', 'is_enabled', v_client_manage_load_browser, 'tooltip', 'Allows editing and deleting shift browser load entries.'),
-                jsonb_build_object('key', 'client_create_load_browser', 'name', 'Create and View Own Load Browser', 'is_enabled', v_client_create_load_browser, 'tooltip', 'Allows loading fuel into browsers inside shift/quick actions and viewing own load entries.'),
-                jsonb_build_object('key', 'client_view_own_load_browser', 'name', 'View Own Load Browser', 'is_enabled', v_client_view_own_load_browser, 'tooltip', 'Allows viewing own browser loading entries inside shift.'),
-                jsonb_build_object('key', 'client_view_all_load_browser', 'name', 'View All Load Browser', 'is_enabled', v_client_view_all_load_browser, 'tooltip', 'Allows viewing all shift browser loading entries.'),
-                jsonb_build_object('key', 'client_load_browser_must_be_shift_member', 'name', 'Must Be Member of Shift', 'is_enabled', v_client_load_browser_must_be_shift_member, 'tooltip', 'Requires user to be an active assigned member of the shift to load browsers.')
-            )
-        ),
-        jsonb_build_object(
-            'module_name', 'Browser Sales',
-            'column', 1,
-            'permissions', jsonb_build_array(
-                jsonb_build_object('key', 'client_manage_browser_sale', 'name', 'Manage Browser Sale', 'is_enabled', v_client_manage_browser_sale, 'tooltip', 'Allows recording, editing, and deleting public and debit browser sales without creating invoices.'),
-                jsonb_build_object('key', 'client_view_browser_sale', 'name', 'View Browser Sale', 'is_enabled', v_client_view_browser_sale, 'tooltip', 'Allows viewing browser trips and public/debit sales history without creating invoices.')
-            )
-        ),
-        jsonb_build_object(
             'module_name', 'Products',
             'column', 1,
             'permissions', jsonb_build_array(
-                jsonb_build_object('key', 'client_manage_products', 'name', 'Manage Products', 'is_enabled', v_client_manage_products, 'tooltip', 'Allows managing products, fuel types, and stock history.'),
-                jsonb_build_object('key', 'client_view_products', 'name', 'View Products', 'is_enabled', v_client_view_products, 'tooltip', 'Allows viewing product list, fuel types, and stock details.')
+                jsonb_build_object('key', 'client_manage_products', 'name', 'Manage Products', 'is_enabled', v_client_manage_products, 'tooltip', 'Allows managing product categories, products, and stock moves.'),
+                jsonb_build_object('key', 'client_view_products', 'name', 'View Products', 'is_enabled', v_client_view_products, 'tooltip', 'Allows viewing product categories, products, and stock details.')
             )
         ),
         jsonb_build_object(
-            'module_name', 'Fuel Types',
+            'module_name', 'Payment Methods',
             'column', 1,
             'permissions', jsonb_build_array(
-                jsonb_build_object('key', 'client_manage_fuel_types', 'name', 'Manage Fuel Types', 'is_enabled', v_client_manage_fuel_types, 'tooltip', 'Allows managing fuel types.'),
-                jsonb_build_object('key', 'client_view_fuel_types', 'name', 'View Fuel Types', 'is_enabled', v_client_view_fuel_types, 'tooltip', 'Allows viewing fuel types.')
+                jsonb_build_object('key', 'client_manage_payment_types', 'name', 'Manage Payment Methods', 'is_enabled', v_client_manage_payment_types, 'tooltip', 'Allows managing payment methods.'),
+                jsonb_build_object('key', 'client_view_payment_types', 'name', 'View Payment Methods', 'is_enabled', v_client_view_payment_types, 'tooltip', 'Allows viewing payment methods.')
             )
         ),
         jsonb_build_object(
-            'module_name', 'Shift Types',
+            'module_name', 'Branches',
             'column', 1,
             'permissions', jsonb_build_array(
-                jsonb_build_object('key', 'client_manage_shift_types', 'name', 'Manage Shift Types', 'is_enabled', v_client_manage_shift_types, 'tooltip', 'Allows managing shift types.'),
-                jsonb_build_object('key', 'client_view_shift_types', 'name', 'View Shift Types', 'is_enabled', v_client_view_shift_types, 'tooltip', 'Allows viewing shift types.')
+                jsonb_build_object('key', 'client_manage_branches', 'name', 'Manage Branches', 'is_enabled', v_client_manage_branches, 'tooltip', 'Allows managing branch details for the industry.'),
+                jsonb_build_object('key', 'client_view_branches', 'name', 'View Branches', 'is_enabled', v_client_view_branches, 'tooltip', 'Allows viewing industry branches.')
             )
         ),
         jsonb_build_object(
-            'module_name', 'Payment Types',
+            'module_name', 'Configuration',
             'column', 1,
             'permissions', jsonb_build_array(
-                jsonb_build_object('key', 'client_manage_payment_types', 'name', 'Manage Payment Types', 'is_enabled', v_client_manage_payment_types, 'tooltip', 'Allows managing payment types.'),
-                jsonb_build_object('key', 'client_view_payment_types', 'name', 'View Payment Types', 'is_enabled', v_client_view_payment_types, 'tooltip', 'Allows viewing payment types.')
-            )
-        ),
-        
-        
-          jsonb_build_object(
-            'module_name', 'Operation',
-            'column', 2,
-            'permissions', jsonb_build_array(
-                jsonb_build_object('key', 'client_manage_operation', 'name', 'Manage Operation', 'is_enabled', v_client_manage_operation, 'tooltip', 'Full access to manage all station operations.'),
-                jsonb_build_object('key', 'client_manage_fuel_prices', 'name', 'Manage Fuel Prices', 'is_enabled', v_client_manage_fuel_prices, 'tooltip', 'Allows updating daily fuel prices.'),
-                jsonb_build_object('key', 'client_view_fuel_prices', 'name', 'View Fuel Prices', 'is_enabled', v_client_view_fuel_prices, 'tooltip', 'Allows viewing daily fuel price updates.'),
-                jsonb_build_object('key', 'client_view_nozzle_reading', 'name', 'View Nozzle Reading', 'is_enabled', v_client_view_nozzle_reading, 'tooltip', 'Allows viewing nozzle meter readings.'),
-                jsonb_build_object('key', 'client_manage_tank_operation', 'name', 'Manage Tank Operation', 'is_enabled', v_client_manage_tank_operation, 'tooltip', 'Allows updating tank operations and dip measurements.'),
-                jsonb_build_object('key', 'client_view_tank_operation', 'name', 'View Tank Operation', 'is_enabled', v_client_view_tank_operation, 'tooltip', 'Allows viewing fuel tank dip readings and inventory.')
-            )
-        ),
-        jsonb_build_object(
-            'module_name', 'Shift',
-            'column', 2,
-            'permissions', jsonb_build_array(
-                jsonb_build_object('key', 'client_manage_shift', 'name', 'Manage Shift', 'is_enabled', v_client_manage_shift, 'tooltip', 'Allows starting, stopping, and editing shift assignments.'),
-                jsonb_build_object('key', 'client_view_shift_overview', 'name', 'View Shift Overview', 'is_enabled', v_client_view_shift_overview, 'tooltip', 'Allows viewing high level shift summary metrics.'),
-                jsonb_build_object('key', 'client_view_all_shift', 'name', 'View All Shift', 'is_enabled', v_client_view_all_shift, 'tooltip', 'Allows viewing shift records of all fillers across the station.'),
-                jsonb_build_object('key', 'client_view_own_shift', 'name', 'View Own Shift', 'is_enabled', v_client_view_own_shift, 'tooltip', 'Allows viewing shift records assigned to logged in user.')
-            )
-        ),
-          jsonb_build_object(
-            'module_name', 'Debit Invoice',
-            'column', 2,
-            'permissions', jsonb_build_array(
-                jsonb_build_object('key', 'client_manage_debit_invoice', 'name', 'Manage Debit Invoice', 'is_enabled', v_client_manage_debit_invoice, 'tooltip', 'Allows managing and updating debit invoices.'),
-                jsonb_build_object('key', 'client_create_debit_invoice', 'name', 'Create and View Own Debit Invoice', 'is_enabled', v_client_create_debit_invoice, 'tooltip', 'Allows generating and viewing own debit invoices.'),
-                jsonb_build_object('key', 'client_view_all_debit_invoice', 'name', 'View All Debit Invoice', 'is_enabled', v_client_view_all_debit_invoice, 'tooltip', 'Allows viewing all station debit invoices.'),
-                jsonb_build_object('key', 'client_debit_invoice_must_be_shift_member', 'name', 'Must Be Member of Shift', 'is_enabled', v_client_debit_invoice_must_be_shift_member, 'tooltip', 'Requires user to be an active assigned member of the shift for shift debit invoices.')
-            )
-        ),
-        jsonb_build_object(
-            'module_name', 'Non-Revenue Fueling',
-            'column', 2,
-            'permissions', jsonb_build_array(
-                jsonb_build_object('key', 'client_manage_non_revenue_fueling', 'name', 'Manage Non-Revenue Fueling', 'is_enabled', v_client_manage_non_revenue_fueling, 'tooltip', 'Allows editing non-revenue fueling entries.'),
-                jsonb_build_object('key', 'client_create_non_revenue_fueling', 'name', 'Create and View Own Non-Revenue Fueling', 'is_enabled', v_client_create_non_revenue_fueling, 'tooltip', 'Allows recording and viewing own non-revenue fueling entries.'),
-                jsonb_build_object('key', 'client_view_all_non_revenue_fueling', 'name', 'View All Non-Revenue Fueling', 'is_enabled', v_client_view_all_non_revenue_fueling, 'tooltip', 'Allows viewing all non-revenue fueling records.'),
-                jsonb_build_object('key', 'client_create_non_revenue_invoice', 'name', 'Create Self Use invoice', 'is_enabled', v_client_create_non_revenue_invoice, 'tooltip', 'Allows generating self-use invoices for non-revenue fueling.'),
-                jsonb_build_object('key', 'client_non_revenue_must_be_shift_member', 'name', 'Must Be Member of Shift', 'is_enabled', v_client_non_revenue_must_be_shift_member, 'tooltip', 'Requires user to be an active assigned member of the shift for non-revenue fueling.')
-            )
-        ),
-        jsonb_build_object(
-            'module_name', 'Testing Transaction',
-            'column', 2,
-            'permissions', jsonb_build_array(
-                jsonb_build_object('key', 'client_manage_testing_transaction', 'name', 'Manage Testing Transaction', 'is_enabled', v_client_manage_testing_transaction, 'tooltip', 'Allows editing and deleting shift testing transaction entries.'),
-                jsonb_build_object('key', 'client_create_testing_transaction', 'name', 'Create and View Own Test Fuel Transaction', 'is_enabled', v_client_create_testing_transaction, 'tooltip', 'Allows recording and viewing own shift test fuel transaction entries.'),
-                jsonb_build_object('key', 'client_view_testing_transaction', 'name', 'View Testing Transaction', 'is_enabled', v_client_view_testing_transaction, 'tooltip', 'Allows viewing shift testing transaction records.'),
-                jsonb_build_object('key', 'client_testing_transaction_must_be_shift_member', 'name', 'Must Be Member of Shift', 'is_enabled', v_client_testing_transaction_must_be_shift_member, 'tooltip', 'Requires user to be an active assigned member of the shift for testing transactions.')
-            )
-        ),
-        jsonb_build_object(
-            'module_name', 'Self Use Transaction',
-            'column', 2,
-            'permissions', jsonb_build_array(
-                jsonb_build_object('key', 'client_manage_self_use_transaction', 'name', 'Manage Self Use Transaction', 'is_enabled', v_client_manage_self_use_transaction, 'tooltip', 'Allows editing and deleting shift self-use transaction entries.'),
-                jsonb_build_object('key', 'client_create_self_use_transaction', 'name', 'Create and View Own Self Use Transaction', 'is_enabled', v_client_create_self_use_transaction, 'tooltip', 'Allows recording and viewing own shift self-use transaction entries.'),
-                jsonb_build_object('key', 'client_view_self_use_transaction', 'name', 'View Self Use Transaction', 'is_enabled', v_client_view_self_use_transaction, 'tooltip', 'Allows viewing shift self-use transaction records.'),
-                jsonb_build_object('key', 'client_self_use_transaction_must_be_shift_member', 'name', 'Must Be Member of Shift', 'is_enabled', v_client_self_use_transaction_must_be_shift_member, 'tooltip', 'Requires user to be an active assigned member of the shift for self-use transactions.')
-            )
-        ),
-      
-        jsonb_build_object(
-            'module_name', 'Transaction',
-            'column', 2,
-            'permissions', jsonb_build_array(
-                jsonb_build_object('key', 'client_manage_transaction', 'name', 'Manage Transaction', 'is_enabled', v_client_manage_transaction, 'tooltip', 'Allows editing or cancelling completed transactions.'),
-                jsonb_build_object('key', 'client_create_transaction', 'name', 'Create and View Own Transaction', 'is_enabled', v_client_create_transaction, 'tooltip', 'Allows entering and viewing own fuel sale transactions.'),
-                jsonb_build_object('key', 'client_view_all_transaction', 'name', 'View All Transaction', 'is_enabled', v_client_view_all_transaction, 'tooltip', 'Allows viewing all transactions across the station.'),
-                jsonb_build_object('key', 'client_transaction_must_be_shift_member', 'name', 'Must Be Member of Shift', 'is_enabled', v_client_transaction_must_be_shift_member, 'tooltip', 'Requires user to be an active assigned member of the shift for transactions.')
-            )
-        ),
-           jsonb_build_object(
-            'module_name', 'Nozzle & Collection Summary',
-            'column', 2,
-            'permissions', jsonb_build_array(
-                jsonb_build_object('key', 'client_manage_and_verify_transaction', 'name', 'Manage and Verify Transaction', 'is_enabled', v_client_manage_and_verify_transaction, 'tooltip', 'Allows verifying sales transactions against nozzle readings.'),
-                jsonb_build_object('key', 'client_view_nozzle_and_collection_summary', 'name', 'View Nozzle & Collection Summary', 'is_enabled', v_client_view_nozzle_and_collection_summary, 'tooltip', 'Allows viewing cumulative nozzle meter readings & collection summaries.')
-            )
-        ),
-        jsonb_build_object(
-            'module_name', 'Product Sale',
-            'column', 2,
-            'permissions', jsonb_build_array(
-                jsonb_build_object('key', 'client_manage_product_sale', 'name', 'Manage Product Sale', 'is_enabled', v_client_manage_product_sale, 'tooltip', 'Allows editing product sale records.'),
-                jsonb_build_object('key', 'client_create_product_sale', 'name', 'Create and View Own Product Sale', 'is_enabled', v_client_create_product_sale, 'tooltip', 'Allows recording and viewing own non-fuel product sales.'),
-                jsonb_build_object('key', 'client_view_all_product_sale', 'name', 'View All Product Sale', 'is_enabled', v_client_view_all_product_sale, 'tooltip', 'Allows viewing all product sales.'),
-                jsonb_build_object('key', 'client_product_sale_must_be_shift_member', 'name', 'Must Be Member of Shift', 'is_enabled', v_client_product_sale_must_be_shift_member, 'tooltip', 'Requires user to be an active assigned member of the shift for product sales.')
-            )
-        ),
-        jsonb_build_object(
-            'module_name', 'Cash Handover',
-            'column', 2,
-            'permissions', jsonb_build_array(
-                jsonb_build_object('key', 'client_manage_cash_handover', 'name', 'Manage Cash Handover', 'is_enabled', v_client_manage_cash_handover, 'tooltip', 'Allows verifying and managing cash handovers.'),
-                jsonb_build_object('key', 'client_create_cash_handover', 'name', 'Create and View Own Cash Handover', 'is_enabled', v_client_create_cash_handover, 'tooltip', 'Allows recording and viewing own cash handover entries.'),
-                jsonb_build_object('key', 'client_view_all_cash_handover', 'name', 'View All Cash Handover', 'is_enabled', v_client_view_all_cash_handover, 'tooltip', 'Allows viewing all cash handovers.'),
-                jsonb_build_object('key', 'client_cash_handover_must_be_shift_member', 'name', 'Must Be Member of Shift', 'is_enabled', v_client_cash_handover_must_be_shift_member, 'tooltip', 'Requires user to be an active assigned member of the shift for shift cash handovers.')
+                jsonb_build_object('key', 'client_manage_configuration', 'name', 'Manage Configuration', 'is_enabled', v_client_manage_configuration, 'tooltip', 'Allows managing branches, taxes, accounts, and payment terms.'),
+                jsonb_build_object('key', 'client_view_configuration', 'name', 'View Configuration', 'is_enabled', v_client_view_configuration, 'tooltip', 'Allows viewing configuration and branches.')
             )
         ),
         jsonb_build_object(
@@ -2576,7 +2300,7 @@ BEGIN
             'permissions', jsonb_build_array(
                 jsonb_build_object('key', 'client_manage_invoices', 'name', 'Manage Invoices', 'is_enabled', v_client_manage_invoices, 'tooltip', 'Allows managing, updating, and cancelling customer invoices.'),
                 jsonb_build_object('key', 'client_create_invoice', 'name', 'Create and View Own Invoice', 'is_enabled', v_client_create_invoice, 'tooltip', 'Allows generating and viewing own customer invoices.'),
-                jsonb_build_object('key', 'client_view_all_invoices', 'name', 'View All Invoices', 'is_enabled', v_client_view_all_invoices, 'tooltip', 'Allows viewing all customer invoices across the station.')
+                jsonb_build_object('key', 'client_view_all_invoices', 'name', 'View All Invoices', 'is_enabled', v_client_view_all_invoices, 'tooltip', 'Allows viewing all customer invoices across the industry.')
             )
         ),
         jsonb_build_object(
@@ -2585,7 +2309,7 @@ BEGIN
             'permissions', jsonb_build_array(
                 jsonb_build_object('key', 'client_manage_bills', 'name', 'Manage Bills', 'is_enabled', v_client_manage_bills, 'tooltip', 'Allows managing, updating, and cancelling vendor bills.'),
                 jsonb_build_object('key', 'client_create_bill', 'name', 'Create and View Own Bill', 'is_enabled', v_client_create_bill, 'tooltip', 'Allows generating and viewing own vendor bills.'),
-                jsonb_build_object('key', 'client_view_all_bills', 'name', 'View All Bills', 'is_enabled', v_client_view_all_bills, 'tooltip', 'Allows viewing all vendor bills across the station.')
+                jsonb_build_object('key', 'client_view_all_bills', 'name', 'View All Bills', 'is_enabled', v_client_view_all_bills, 'tooltip', 'Allows viewing all vendor bills across the industry.')
             )
         ),
         jsonb_build_object(
@@ -2599,7 +2323,7 @@ BEGIN
         ),
         jsonb_build_object(
             'module_name', 'Chat',
-            'column', 1,
+            'column', 2,
             'permissions', jsonb_build_array(
                 jsonb_build_object('key', 'client_invite_to_chat', 'name', 'Invite To Chat', 'is_enabled', v_client_invite_to_chat, 'tooltip', 'Allows inviting users, customers, and vendors to Cloakroom chat.'),
                 jsonb_build_object('key', 'client_can_chat', 'name', 'Can Chat', 'is_enabled', v_client_can_chat, 'tooltip', 'Allows chatting with connected users, customers, and vendors in Cloakroom.')
@@ -2607,16 +2331,12 @@ BEGIN
         ),
         jsonb_build_object(
             'module_name', 'Reporting',
-            'column', 1,
+            'column', 2,
             'permissions', jsonb_build_array(
-                jsonb_build_object('key', 'client_manage_vat_report', 'name', 'Manage VAT', 'is_enabled', v_client_manage_vat_report, 'tooltip', 'Allows viewing VAT reports, ledgers, settings, and managing VAT statements.'),
                 jsonb_build_object('key', 'client_manage_gst_report', 'name', 'Manage GST', 'is_enabled', v_client_manage_gst_report, 'tooltip', 'Allows viewing GST reports, ledgers, settings, and managing GST statements.'),
-                jsonb_build_object('key', 'client_manage_partner_ledger', 'name', 'Manage Partner Ledger', 'is_enabled', v_client_manage_partner_ledger, 'tooltip', 'Allows viewing, previewing, and printing customer and vendor partner ledgers.'),
-                jsonb_build_object('key', 'client_manage_dssr_report', 'name', 'Manage DSSR', 'is_enabled', v_client_manage_dssr_report, 'tooltip', 'Allows viewing Daily Sales and Stock Register (DSSR) reports.'),
-                jsonb_build_object('key', 'client_manage_sales_register', 'name', 'Manage Sales Register', 'is_enabled', v_client_manage_sales_register, 'tooltip', 'Allows viewing consolidated daily and monthly Sales Register reports.')
+                jsonb_build_object('key', 'client_manage_partner_ledger', 'name', 'Manage Partner Ledger', 'is_enabled', v_client_manage_partner_ledger, 'tooltip', 'Allows viewing, previewing, and printing customer and vendor partner ledgers.')
             )
         )
-     
     );
 
     result := jsonb_build_object(
@@ -2626,7 +2346,7 @@ BEGIN
         'access_rights', v_access_rights
     );
 END;
-$BODY$; 
+$BODY$;
 
 
 ---------------------------- Get Client User Role Dropdown ----------------------------

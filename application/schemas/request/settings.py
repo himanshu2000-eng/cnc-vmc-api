@@ -54,7 +54,7 @@ class UpdateSettingsFormRequest(BaseModel):
 class SaveAdminReportingRequest(BaseModel):
     model_config = ConfigDict(json_schema_extra={
         "example": {
-            "reporting_company_name": "Nexora ERP",
+            "reporting_company_name": "Industry ERP",
             "reporting_phone": "+91 9876543210",
             "reporting_email": "reports@example.com",
             "reporting_gst_number": "GST12345",

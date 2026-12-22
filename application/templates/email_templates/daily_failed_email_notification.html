@@ -1,0 +1,14 @@
+{% extends "email_templates/base_email.html" %}
+
+{% block content %}
+    <br>
+    <strong>Dear {{ name }},</strong>
+    <p>Failed Email Delivery Summary – <strong>{{ report_date }}</strong></p>
+    <p><strong>{{ failed_email_count }}</strong> email(s) failed to be delivered on this date and may need attention.</p>
+    <p>There are currently <strong>{{ total_failed_email_count }}</strong> failed email records in the system.</p>
+    <p>Click the button below to review the failed records and investigate any delivery issues.</p>
+    <a style="background-color:#0F2731;padding:8px 16px;text-decoration:none;color:#fff;border-radius:5px;font-size:13px" href="{{ url }}">View Failed Emails</a>
+    <p>Failed email records may require further investigation to ensure successful message delivery.</p>
+    <strong>Thank you,</strong><br>
+    <strong>{{ company_name }} Team</strong><br>
+{% endblock %}

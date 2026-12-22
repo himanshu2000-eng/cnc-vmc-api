@@ -1,0 +1,19 @@
+{% extends "email_templates/base_email.html" %}
+
+{% block content %}
+    <br>
+    <strong>Congratulations {{ name }},</strong>
+
+    <p>We are pleased to inform you that your saving wallet tenure has been completed successfully.</p>
+
+    <p>
+        Total Interest Earned: <strong>₹{{ interest }}</strong><br>
+    </p>
+
+    <p>Your funds are now available for withdrawal.</p>
+
+    <p>Thank you for choosing {{ company_name }}.</p>
+
+    <br>
+    <strong>{{ company_name }} Team</strong><br>
+{% endblock %}

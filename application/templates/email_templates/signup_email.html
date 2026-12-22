@@ -1,0 +1,18 @@
+{% extends "email_templates/base_email.html" %}
+
+{% block content %}
+    <br>
+    <strong>Dear {{name}},</strong>
+    <p>Welcome to <strong>{{ company_name }}!</strong> </p>
+    <p>Your signup was successful, and your account is now under review. Our team will verify your details and approve the KYC process.</p>
+    <ul>
+        <li><strong>Current Status:</strong> <span >Pending Verification</span></li>
+        <li><strong>Access Allowed:</strong> You can log in and view your profile.</li>
+        <li><strong>Transactions & Wallet:</strong> Once your account is verified, you will be able to create wallets and perform transactions.</li>
+    </ul>
+    <p>You can check your verification status anytime on your profile page after logging in. We will notify you once the process is complete.</p>
+    <p >If you have any questions, feel free to contact our support team.</p>
+
+    <strong>Thank you,</strong><br>
+    <strong>{{ company_name }} Team</strong><br>
+{% endblock %}

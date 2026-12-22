@@ -1,17 +1,11 @@
 from datetime import datetime
-
 from html import escape as html_escape
-
 import json
-
 import logging
-
 import re
-
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Body, Depends, Request, Response
-
 from fastapi.responses import JSONResponse
 
 from application.models.account_move import (
@@ -19,24 +13,18 @@ from application.models.account_move import (
     _render_pdf_with_chrome,
     _render_pdf_with_weasyprint,
 )
-
 from application.models.mobile_users import admin_login_required, get_auth_dictionary, login_required
-
 from application.models.report_station_filter import (
     context_industry_id,
     resolve_client_industry_ids,
 )
-
 from application.schemas.request.balance_sheet import (
     GetAdminBalanceSheetAccountItemsRequest,
     GetAdminBalanceSheetRequest,
     PrintAdminBalanceSheetRequest,
 )
-
 from config import filestore_url
-
 from services.db_service import DatabaseHandler
-
 from services.log_service import log_api_activity
 
 error_logger = logging.getLogger(__name__)
@@ -45,6 +33,7 @@ router = APIRouter()
 
 _DATE_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
+
 def _has_admin_reporting_access(dictionary: dict) -> bool:
     auth_data = dictionary.get("data") or dictionary or {}
     return bool(
@@ -52,6 +41,7 @@ def _has_admin_reporting_access(dictionary: dict) -> bool:
         or auth_data.get("admin_manage_settings")
         or auth_data.get("admin_manage_subscription")
     )
+
 
 def _has_client_reporting_access(dictionary: dict) -> bool:
     auth_data = dictionary.get("data") or dictionary or {}
@@ -66,6 +56,7 @@ def _has_client_reporting_access(dictionary: dict) -> bool:
         or auth_data.get("client_manage_bills")
     )
 
+
 def _resolve_client_industry_id(dictionary: dict) -> Optional[int]:
     auth_data = dictionary.get("data") or dictionary or {}
     fs_id = auth_data.get("industry_id")
@@ -74,6 +65,7 @@ def _resolve_client_industry_id(dictionary: dict) -> Optional[int]:
     except (TypeError, ValueError):
         parsed = None
     return parsed if parsed and parsed > 0 else None
+
 
 def _validate_iso_date(value: Optional[str], field_name: str) -> Optional[str]:
     if value is None:
@@ -89,12 +81,14 @@ def _validate_iso_date(value: Optional[str], field_name: str) -> Optional[str]:
         raise ValueError(f"{field_name} must use YYYY-MM-DD format.")
     return cleaned
 
+
 def _format_ddmmyyyy(iso_date: str) -> str:
     cleaned = (iso_date or "").strip()
     if _DATE_PATTERN.fullmatch(cleaned):
         y, m, d = cleaned.split("-")
         return f"{d}/{m}/{y}"
     return cleaned
+
 
 def _format_currency(amount: Any) -> str:
     try:
@@ -105,6 +99,7 @@ def _format_currency(amount: Any) -> str:
         val = 0.0
     sign = "-" if val < 0 else ""
     return f"{sign}₹{abs(val):,.2f}"
+
 
 def _build_balance_sheet_payload(body: GetAdminBalanceSheetRequest) -> dict:
     as_of_date = _validate_iso_date(body.as_of_date, "as_of_date")
@@ -127,6 +122,7 @@ def _build_balance_sheet_payload(body: GetAdminBalanceSheetRequest) -> dict:
         payload["comparison_dates"] = comp_dates
     return payload
 
+
 def _render_balance_sheet_pdf_html(
     report: dict,
     company: dict,
@@ -136,9 +132,9 @@ def _render_balance_sheet_pdf_html(
     panel_label: str = "Admin Accounting",
 ) -> str:
     company_name = str(company.get("reporting_company_name") or "Nexora ERP").strip()
-    theme_color = str(company.get("reporting_theme_color") or "#094E90").strip()
+    theme_color = str(company.get("reporting_theme_color") or "#063bea").strip()
     if not re.match(r"^#[0-9A-Fa-f]{6}$", theme_color):
-        theme_color = "#094E90"
+        theme_color = "#063bea"
 
     columns = report.get("columns") or []
     rows = report.get("rows") or []
@@ -490,11 +486,12 @@ def _render_balance_sheet_pdf_html(
     </tbody>
   </table>
   <footer class="report-footer">
-    <span>Generated from Nexora ERP ({html_escape(panel_label)})</span>
+    <span>Generated from Industry ERP ({html_escape(panel_label)})</span>
     <span>As of {html_escape(_format_ddmmyyyy(as_of_date))}</span>
   </footer>
 </body>
 </html>"""
+
 
 @router.post(
     "/get-admin-balance-sheet",
@@ -528,6 +525,7 @@ async def get_admin_balance_sheet(
         "status": False,
         "message": res.get("message", "Unable to retrieve Balance Sheet."),
     }
+
 
 @router.post(
     "/get-admin-balance-sheet-account-items",
@@ -573,6 +571,7 @@ async def get_admin_balance_sheet_account_items(
         "message": res.get("message", "Unable to retrieve account items."),
     }
 
+
 async def _render_balance_sheet_pdf_bytes(
     report_data: dict,
     company_data: dict,
@@ -595,6 +594,7 @@ async def _render_balance_sheet_pdf_bytes(
         except Exception as chrome_exc:
             error_logger.warning("Chrome PDF generation failed (%s), switching to WeasyPrint", str(chrome_exc))
     return _render_pdf_with_weasyprint(html_doc)
+
 
 @router.post(
     "/print-admin-balance-sheet-report",
@@ -662,4 +662,180 @@ async def print_admin_balance_sheet_report(
         )
     except Exception as exc:
         error_logger.exception("Failed to generate Admin Balance Sheet PDF")
+        return JSONResponse(status_code=500, content={"code": 1, "status": False, "message": str(exc)})
+
+
+@router.post(
+    "/get-client-balance-sheet",
+    tags=["Client Reporting"],
+    summary="Get Client Balance Sheet Report",
+    description="Returns the Odoo 20-structured Balance Sheet for the authenticated Industry (including Inventory Valuation).",
+)
+@log_api_activity("BalanceSheet", "GetClientBalanceSheet")
+@login_required
+async def get_client_balance_sheet(
+    request: Request,
+    body: GetAdminBalanceSheetRequest = Body(default=GetAdminBalanceSheetRequest()),
+    dictionary: dict = Depends(get_auth_dictionary),
+):
+    if not _has_client_reporting_access(dictionary):
+        return {"code": 1, "status": False, "message": "Access Denied."}
+
+    try:
+        fs_ids, error = await resolve_client_industry_ids(dictionary, body.industry_ids)
+    except ValueError as exc:
+        return {"code": 1, "status": False, "message": str(exc)}
+    if error:
+        return {"code": 1, "status": False, "message": error}
+
+    try:
+        payload = _build_balance_sheet_payload(body)
+    except ValueError as exc:
+        return {"code": 1, "status": False, "message": str(exc)}
+
+    payload["industry_id"] = context_industry_id(dictionary, fs_ids)
+    payload["industry_ids"] = fs_ids
+    res = await DatabaseHandler.execute_query(
+        "CALL public.get_client_balance_sheet($1)",
+        params=[json.dumps(payload)],
+    )
+    if res.get("status") and isinstance(res.get("data"), dict):
+        return res["data"]
+    return {
+        "code": 1,
+        "status": False,
+        "message": res.get("message", "Unable to retrieve Balance Sheet."),
+    }
+
+
+@router.post(
+    "/get-client-balance-sheet-account-items",
+    tags=["Client Reporting"],
+    summary="Get Client Balance Sheet Account Drilldown Items",
+    description="Returns journal items (including Inventory Valuation & COGS) contributing to a Client Balance Sheet line.",
+)
+@log_api_activity("BalanceSheet", "GetClientBalanceSheetAccountItems")
+@login_required
+async def get_client_balance_sheet_account_items(
+    request: Request,
+    body: GetAdminBalanceSheetAccountItemsRequest = Body(...),
+    dictionary: dict = Depends(get_auth_dictionary),
+):
+    if not _has_client_reporting_access(dictionary):
+        return {"code": 1, "status": False, "message": "Access Denied."}
+
+    try:
+        fs_ids, error = await resolve_client_industry_ids(dictionary, body.industry_ids)
+    except ValueError as exc:
+        return {"code": 1, "status": False, "message": str(exc)}
+    if error:
+        return {"code": 1, "status": False, "message": error}
+
+    try:
+        as_of_date = _validate_iso_date(body.as_of_date, "as_of_date")
+    except ValueError as exc:
+        return {"code": 1, "status": False, "message": str(exc)}
+
+    payload: Dict[str, Any] = {
+        "industry_id": context_industry_id(dictionary, fs_ids),
+        "industry_ids": fs_ids,
+        "account_id": body.account_id,
+        "drilldown_type": body.drilldown_type,
+        "include_unposted": bool(body.include_unposted),
+        "fiscal_year_start_month": int(body.fiscal_year_start_month),
+        "limit": int(body.limit),
+        "offset": int(body.offset),
+    }
+    if as_of_date:
+        payload["as_of_date"] = as_of_date
+
+    res = await DatabaseHandler.execute_query(
+        "CALL public.get_client_balance_sheet_account_items($1)",
+        params=[json.dumps(payload)],
+    )
+    if res.get("status") and isinstance(res.get("data"), dict):
+        return res["data"]
+    return {
+        "code": 1,
+        "status": False,
+        "message": res.get("message", "Unable to retrieve account items."),
+    }
+
+
+@router.post(
+    "/print-client-balance-sheet-report",
+    tags=["Client Reporting"],
+    summary="Print Client Balance Sheet PDF",
+    description="Generates a PDF version of the Client Balance Sheet report.",
+)
+@log_api_activity("BalanceSheet", "PrintClientBalanceSheetReport")
+@login_required
+async def print_client_balance_sheet_report(
+    request: Request,
+    body: PrintAdminBalanceSheetRequest = Body(default=PrintAdminBalanceSheetRequest()),
+    dictionary: dict = Depends(get_auth_dictionary),
+):
+    if not _has_client_reporting_access(dictionary):
+        return JSONResponse(status_code=403, content={"code": 1, "status": False, "message": "Access Denied."})
+
+    try:
+        fs_ids, error = await resolve_client_industry_ids(dictionary, body.industry_ids)
+    except ValueError as exc:
+        return JSONResponse(status_code=400, content={"code": 1, "status": False, "message": str(exc)})
+    if error:
+        status_code = 403 if "access" in error.lower() else 400
+        return JSONResponse(status_code=status_code, content={"code": 1, "status": False, "message": error})
+
+    try:
+        payload = _build_balance_sheet_payload(body)
+    except ValueError as exc:
+        return JSONResponse(status_code=400, content={"code": 1, "status": False, "message": str(exc)})
+
+    header_fs_id = context_industry_id(dictionary, fs_ids)
+    payload["industry_id"] = header_fs_id
+    payload["industry_ids"] = fs_ids
+    res = await DatabaseHandler.execute_query(
+        "CALL public.get_client_balance_sheet($1)",
+        params=[json.dumps(payload)],
+    )
+    sp_data = res.get("data") if res.get("status") else None
+    if not isinstance(sp_data, dict) or sp_data.get("status") is False or sp_data.get("code") == 1:
+        msg = (sp_data or {}).get("message") if isinstance(sp_data, dict) else res.get("message")
+        return JSONResponse(status_code=400, content={"code": 1, "status": False, "message": msg or "Unable to retrieve Balance Sheet."})
+
+    report_data = sp_data.get("data") or {}
+
+    company_data: dict = {"reporting_company_name": "Industry", "reporting_theme_color": "#063bea"}
+    try:
+        fs_res = await DatabaseHandler.execute_query(
+            "SELECT id, name, street FROM industry WHERE id = $1 LIMIT 1;",
+            params=[header_fs_id],
+            result="one",
+        )
+        fs_row = fs_res.get("data") if fs_res.get("status") and isinstance(fs_res.get("data"), dict) else {}
+        if fs_row.get("name"):
+            company_data["reporting_company_name"] = fs_row["name"]
+        if fs_row.get("street"):
+            company_data["reporting_street"] = fs_row["street"]
+    except Exception:
+        error_logger.exception("Failed to load fuel station metadata for Client Balance Sheet PDF")
+
+    as_of = str(report_data.get("as_of_date") or "report").replace("-", "")
+    filename = f"Client_Balance_Sheet_{as_of}.pdf"
+
+    try:
+        pdf_bytes = await _render_balance_sheet_pdf_bytes(
+            report_data,
+            company_data,
+            unfold_all=bool(body.unfold_all),
+            expanded_keys=body.expanded_keys,
+            panel_label="Client Accounting",
+        )
+        return Response(
+            content=pdf_bytes,
+            media_type="application/pdf",
+            headers={"Content-Disposition": f'inline; filename="{filename}"'},
+        )
+    except Exception as exc:
+        error_logger.exception("Failed to generate Client Balance Sheet PDF")
         return JSONResponse(status_code=500, content={"code": 1, "status": False, "message": str(exc)})

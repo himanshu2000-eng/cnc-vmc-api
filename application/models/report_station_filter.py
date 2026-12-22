@@ -7,7 +7,6 @@ which fall back to the active station when the array is empty.
 """
 
 import logging
-
 from typing import Any, Dict, List, Optional, Tuple
 
 from services.db_service import DatabaseHandler
@@ -15,10 +14,9 @@ from services.db_service import DatabaseHandler
 error_logger = logging.getLogger(__name__)
 
 INVALID_LIST_MESSAGE = "industry_ids must be a non-empty list of positive integer IDs."
-
 ACCESS_DENIED_MESSAGE = "You do not have access to the selected fuel station(s)."
-
 STATION_REQUIRED_MESSAGE = "Fuel station not selected."
+
 
 def _positive_int(value: Any) -> Optional[int]:
     try:
@@ -34,6 +32,7 @@ def _auth_data(dictionary: Any) -> Dict[str, Any]:
     if isinstance(data, dict) and data:
         return data
     return {k: v for k, v in dictionary.items() if k != "data"}
+
 
 def sanitise_industry_ids(value: Any) -> Optional[List[int]]:
     """Return a validated, de-duplicated list of station IDs.
@@ -51,6 +50,7 @@ def sanitise_industry_ids(value: Any) -> Optional[List[int]]:
             raise ValueError(INVALID_LIST_MESSAGE)
         cleaned.append(station_id)
     return list(dict.fromkeys(cleaned))
+
 
 async def _accessible_industry_ids(user_id: int, station_ids: List[int]) -> set:
     sql = (
@@ -76,6 +76,7 @@ async def _accessible_industry_ids(user_id: int, station_ids: List[int]) -> set:
         elif type(row) is int:
             accessible.add(row)
     return accessible
+
 
 async def resolve_client_industry_ids(
     dictionary: Any,
@@ -120,6 +121,7 @@ async def resolve_client_industry_ids(
         return None, ACCESS_DENIED_MESSAGE
 
     return requested, None
+
 
 def context_industry_id(dictionary: Any, station_ids: List[int]) -> int:
     """Pick the station used for company metadata (PDF headers)."""

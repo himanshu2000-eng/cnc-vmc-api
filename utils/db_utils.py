@@ -103,11 +103,15 @@ def make_safe_url(url_input):
     Converts any database URL input (raw string, percent-encoded string, or URL object)
     into a valid SQLAlchemy URL object that properly encodes credentials.
     """
-    if isinstance(url_input, URL):
-        return url_input
     parsed = parse_database_url(url_input)
+    # SQLAlchemy 2.1 defaults to psycopg 3. This project installs psycopg2-binary.
+    driver = parsed["drivername"]
+    if driver == "postgresql":
+        driver = "postgresql+psycopg2"
+    if isinstance(url_input, URL):
+        return url_input.set(drivername=driver)
     return URL.create(
-        drivername=parsed["drivername"],
+        drivername=driver,
         username=parsed["user"],
         password=parsed["password"],
         host=parsed["host"],

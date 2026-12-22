@@ -52,7 +52,7 @@ class CreateMobileUserRequest(BaseModel):
     name: str = Field(..., min_length=1, description="Full name of the user.", examples=["John Doe"])
     email: str = Field(..., description="User's email address.", examples=["john.doe@example.com"])
     mobile_number: Optional[str] = Field(None, description="User's contact mobile number.", examples=["+1234567890"])
-    industry_id: Optional[int] = Field(None, description="Associated industry ID.", examples=[1])
+    industry_id: Optional[int] = Field(None, description="Associated fuel station ID.", examples=[1])
     user_role_id: Optional[int] = Field(None, description="Role ID assigned to the user.", examples=[2])
     street: Optional[str] = Field(None, description="Street address.", examples=["123 Main St"])
     state_id: Optional[int] = Field(None, description="State master ID.", examples=[5])
@@ -227,7 +227,7 @@ class MarkAutoAssignIndustryRequest(BaseModel):
         }
     })
 
-    user_id: int = Field(..., ge=1, description="ID of the user to toggle auto assign industry status.", examples=[1])
+    user_id: int = Field(..., ge=1, description="ID of the user to toggle auto assign fuel station status.", examples=[1])
 
 
 class ChangeIndustryRequest(BaseModel):
@@ -237,7 +237,7 @@ class ChangeIndustryRequest(BaseModel):
         }
     })
 
-    rec_id: int = Field(..., ge=1, description="ID of the new active industry to set for the user.", examples=[1])
+    rec_id: int = Field(..., ge=1, description="ID of the new active fuel station to set for the user.", examples=[1])
 
 
 class CreateCustomerRequest(BaseModel):
@@ -458,7 +458,7 @@ class CreateVendorRequest(BaseModel):
     name: str = Field(..., min_length=1, description="Full name of the vendor.", examples=["Global Fuel Vendor"])
     email: str = Field(..., description="Vendor's email address.", examples=["vendor@globalfuel.com"])
     mobile_number: Optional[str] = Field(None, description="Vendor's contact mobile number.", examples=["+1234567890"])
-    industry_id: Optional[int] = Field(None, description="Associated industry ID.", examples=[1])
+    industry_id: Optional[int] = Field(None, description="Associated fuel station ID.", examples=[1])
     street: Optional[str] = Field(None, description="Street address.", examples=["789 Supply Chain Rd"])
     state_id: Optional[int] = Field(None, description="State master ID.", examples=[5])
     city_id: Optional[int] = Field(None, description="City master ID.", examples=[10])
@@ -601,7 +601,7 @@ class DeleteIndustryUserRequest(BaseModel):
     })
 
     user_id: int = Field(..., ge=1, description="ID of the mobile user to disassociate.", examples=[10])
-    industry_id: int = Field(..., ge=1, description="ID of the industry.", examples=[1])
+    industry_id: int = Field(..., ge=1, description="ID of the fuel station.", examples=[1])
 
 
 class UpdateMyProfileRequest(BaseModel):

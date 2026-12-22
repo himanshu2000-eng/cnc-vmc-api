@@ -1,0 +1,22 @@
+{% extends "email_templates/base_email.html" %}
+
+{% block content %}
+<br>
+<strong>Dear {{name}},</strong>
+
+<p>
+    We are pleased to inform you that a new wallet with <strong>{{currency_name}}</strong> currency has been successfully created for your account.
+</p>
+
+<p>
+    You can now start using this wallet to manage your funds and perform transactions seamlessly.
+</p>
+
+<p>
+    If you need any assistance, feel free to reach out to our support team.
+</p>
+
+<br>
+<strong>Best regards,</strong><br>
+<strong>{{ company_name }} Team</strong><br>
+{% endblock %}

@@ -1,0 +1,14 @@
+{% extends "email_templates/base_email.html" %}
+
+{% block content %}
+    <br>
+    <strong>Dear {{name}},</strong>
+    <p>We regret to inform you that your KYC (Know Your Customer) process has been rejected.</p>
+    <p><strong>Reason for rejection:</strong> {{ reason }}</p>
+    <p>We kindly request you to review your submitted details and provide the correct information or documentation to complete the KYC process.</p>
+    <p>You can update your details by logging into your account and visiting your Profile Page. If you need assistance or have any questions, our support team is here to help.</p>
+    <p>We appreciate your understanding and look forward to assisting you in completing the process.</p><br>
+
+    <strong>Best regards,</strong><br>
+    <strong>{{ company_name }} Team</strong><br>
+{% endblock %}

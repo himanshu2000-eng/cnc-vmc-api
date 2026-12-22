@@ -1,0 +1,11 @@
+{% extends "email_templates/base_email.html" %}
+
+{% block content %}
+    <br>
+    <strong>Dear {{name}},</strong>
+    <p>Thank you for submitting the updated KYC details. We have successfully received your new information and will begin reviewing it shortly.</p>
+        <p>Our team will carefully verify the details and notify you of the outcome as soon as possible. We appreciate your patience during this process.</p>
+        <p>If you have any questions or need assistance, please don’t hesitate to reach out to our support team.</p>
+    <strong>Best regards,</strong><br>
+    <strong>{{ company_name }} Team</strong><br>
+{% endblock %}

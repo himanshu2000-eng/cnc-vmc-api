@@ -1,0 +1,17 @@
+{% extends "email_templates/base_email.html" %}
+
+{% block content %}
+    <br>
+    <strong>Dear {{name}},</strong>
+    <p>
+        Your attempted transfer of <b>{{amount}} {{currency}}</b> from your wallet <b>(Wallet ID: {{wallet_id}})</b> was unsuccessful due to insufficient balance.
+    </p>
+    <p>
+        Current wallet balance: <b>{{balance}} {{currency}}</b>.
+    </p>
+    <p>
+        If you believe this is an error or need assistance, please contact us immediately at <u><a href="mailto:{{ contact_email }}">{{ contact_email }}</a></u>.
+    </p>
+    <strong>Thank you,</strong><br>
+    <strong>{{ company_name }} Team</strong><br>
+{% endblock %}

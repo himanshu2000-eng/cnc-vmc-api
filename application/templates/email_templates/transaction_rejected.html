@@ -1,0 +1,16 @@
+{% extends "email_templates/base_email.html" %}
+
+{% block content %}
+    <br>
+    <strong>Dear {{name}},</strong>
+    <p>
+        We regret to inform you that your recent transaction has been <b>rejected</b>. As a result, an amount of
+        <b>{{amount}} {{currency}}</b> has been <b>refunded</b> to your wallet <b>(Wallet ID: {{wallet_id}})</b>.
+        Your updated balance is: <b>{{balance}} {{currency}}</b>.
+    </p>
+    <p>
+        If you have any questions regarding this transaction, please contact us at <u><a href="mailto:{{ contact_email }}">{{ contact_email }}</a></u>.
+    </p>
+    <strong>Thank you,</strong><br>
+    <strong>{{ company_name }} Team</strong><br>
+{% endblock %}

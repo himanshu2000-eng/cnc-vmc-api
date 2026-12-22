@@ -1,0 +1,30 @@
+{% extends "email_templates/base_email.html" %}
+
+{% block content %}
+    <br>
+    <strong>Dear Admin,</strong>
+
+    <p>A new withdrawal request has been submitted and requires your review.</p>
+
+    <p>
+        <strong>Details:</strong><br>
+        Client/Company Name: <strong>{{ name }}</strong><br>
+        Amount: <strong>{{ amount }} {{ currency }}</strong>
+    </p>
+
+    <a
+    href="{{ url }}"
+    target="_blank"
+    rel="noopener noreferrer"
+    style="background-color:#0F2731;padding:8px 16px;text-decoration:none;color:#fff;border-radius:5px;font-size:13px"
+    >
+    View
+    </a>
+
+    <p>Please review it and process the transaction from the admin panel.</p>
+
+
+    <br>
+    <strong>Thank you,</strong><br>
+    <strong>{{ company_name }} Team</strong><br>
+{% endblock %}

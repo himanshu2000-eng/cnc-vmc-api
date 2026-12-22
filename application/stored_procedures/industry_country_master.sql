@@ -13,7 +13,7 @@ BEGIN
         RETURN;
     END IF;
 
-    INSERT INTO industry_country_master(name) 
+    INSERT INTO country_master(name)
     VALUES (TRIM(cname));
 
     result := json_build_object('success', true);
@@ -37,7 +37,7 @@ BEGIN
         RETURN;
     END IF;
 
-    UPDATE industry_country_master
+    UPDATE country_master
     SET
         name = CASE
             WHEN cname = '' THEN NULL
@@ -70,7 +70,7 @@ DECLARE
 BEGIN
     SELECT COUNT(id)
     INTO total_records
-    FROM industry_country_master
+    FROM country_master
     WHERE (
         search_word IS NULL OR
         CASE search_column
@@ -94,7 +94,7 @@ BEGIN
     INTO records
     FROM (
         SELECT id, name
-        FROM industry_country_master
+        FROM country_master
         WHERE (
             search_word IS NULL OR
             CASE search_column
@@ -132,7 +132,7 @@ BEGIN
     END IF;
 
     BEGIN
-        DELETE FROM industry_country_master WHERE id = rec_id;
+        DELETE FROM country_master WHERE id = rec_id;
         result := json_build_object('success', true);
     EXCEPTION
         WHEN foreign_key_violation THEN
@@ -140,33 +140,3 @@ BEGIN
     END;
 END;
 $BODY$;
-
-
--- 5. Get Country Dropdown Procedure
-DROP PROCEDURE IF EXISTS public.get_country_dropdown;
-CREATE OR REPLACE PROCEDURE public.get_country_dropdown(
-	INOUT result json DEFAULT NULL::json)
-LANGUAGE 'plpgsql'
-AS $BODY$
-DECLARE
-    records JSONB := '[]'::jsonb;
-BEGIN
-    SELECT COALESCE(jsonb_agg(
-        jsonb_build_object(
-            'id', t.id,
-            'name', t.name
-        )
-    ), '[]'::jsonb)
-    INTO records
-    FROM (
-        SELECT id, name
-        FROM industry_country_master
-        ORDER BY name ASC
-    ) t;
-
-    result := jsonb_build_object(
-        'data', records
-    );
-END;
-$BODY$;
-

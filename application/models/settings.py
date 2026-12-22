@@ -8,6 +8,7 @@ from services.log_service import log_api_activity
 from services.attachment_service import save_attachment
 from application.schemas.request.settings import (
     UpdateSettingsFormRequest,
+    EditAccountSettingsRequest,
     SaveAdminReportingRequest,
 )
 from application.models.mobile_users import admin_login_required, get_auth_dictionary
@@ -40,6 +41,17 @@ class settings(Base):
     use_tls = Column(Boolean, nullable=True)
     use_ssl = Column(Boolean, nullable=True)
 
+    default_sales_account_id = Column(Integer, ForeignKey("account_account.id"), nullable=True)
+    default_purchase_account_id = Column(Integer, ForeignKey("account_account.id"), nullable=True)
+    default_account_receivable_id = Column(Integer, ForeignKey("account_account.id"), nullable=True)
+    default_account_payable_id = Column(Integer, ForeignKey("account_account.id"), nullable=True)
+    default_account_tax_received_id = Column(Integer, ForeignKey("account_account.id"), nullable=True)
+    default_account_tax_paid_id = Column(Integer, ForeignKey("account_account.id"), nullable=True)
+    default_payment_account_id = Column(Integer, ForeignKey("account_account.id"), nullable=True)
+    default_inventory_account_id = Column(Integer, ForeignKey("account_account.id"), nullable=True)
+    default_cogs_account_id = Column(Integer, ForeignKey("account_account.id"), nullable=True)
+
+
     # Admin-side reporting and document branding fields
     reporting_company_name = Column(String, nullable=True)
     reporting_phone = Column(String, nullable=True)
@@ -49,26 +61,15 @@ class settings(Base):
     reporting_cin_number = Column(String, nullable=True)
     reporting_logo_id = Column(Integer, ForeignKey("attachments.id"), nullable=True)
     reporting_watermark_logo_id = Column(Integer, ForeignKey("attachments.id"), nullable=True)
-    reporting_theme_color = Column(String, nullable=True, default="#094E90")
+    reporting_theme_color = Column(String, nullable=True, default="#063bea")
     reporting_street = Column(String, nullable=True)
-    reporting_city_id = Column(Integer, ForeignKey("industry_city_master.id"), nullable=True)
-    reporting_state_id = Column(Integer, ForeignKey("industry_state_master.id"), nullable=True)
-    reporting_country_id = Column(Integer, ForeignKey("industry_country_master.id"), nullable=True)
+    reporting_city_id = Column(Integer, ForeignKey("city_master.id"), nullable=True)
+    reporting_state_id = Column(Integer, ForeignKey("state_master.id"), nullable=True)
+    reporting_country_id = Column(Integer, ForeignKey("country_master.id"), nullable=True)
     reporting_pincode = Column(String, nullable=True)
     reporting_label_color = Column(String, nullable=True, default="#0f172a")
     reporting_value_color = Column(String, nullable=True, default="#212529")
     reporting_table_header_color = Column(String, nullable=True, default="#ffffff")
-
-    # Platform accounting fields.
-    default_sales_account_id = Column(Integer, ForeignKey('account_account.id'), nullable=True)
-    default_purchase_account_id = Column(Integer, ForeignKey('account_account.id'), nullable=True)
-    default_account_receivable_id = Column(Integer, ForeignKey('account_account.id'), nullable=True)
-    default_account_payable_id = Column(Integer, ForeignKey('account_account.id'), nullable=True)
-    default_account_tax_received_id = Column(Integer, ForeignKey('account_account.id'), nullable=True)
-    default_account_tax_paid_id = Column(Integer, ForeignKey('account_account.id'), nullable=True)
-    default_payment_account_id = Column(Integer, ForeignKey('account_account.id'), nullable=True)
-    default_inventory_account_id = Column(Integer, ForeignKey('account_account.id'), nullable=True)
-    default_cogs_account_id = Column(Integer, ForeignKey('account_account.id'), nullable=True)
 
 
 async def fetch_smtp_details():
@@ -501,6 +502,122 @@ async def update_settings_form(
             'code': 1,
             'status': False,
             'message': res.get('message', 'Failed to update settings.')
+        })
+
+    return response
+
+
+# ==========================================================
+# ACCOUNT SETTINGS APIs (ADMIN)
+# ==========================================================
+
+@router.get(
+    '/get-account-settings',
+    tags=["Settings"],
+    summary="Get Account Settings",
+    description="Retrieves system default account settings for Admin."
+)
+@log_api_activity("Settings", "GetAccountSettings")
+@admin_login_required
+async def get_account_settings(
+    request: Request,
+    dictionary: dict = Depends(get_auth_dictionary)
+):
+    """
+        Input Handling:
+            Retrieves system-wide default account settings for Admin.
+
+        Permission Validation:
+            Validates admin token via @admin_login_required and checks 'admin_manage_settings'.
+
+        Database Integration:
+            Calls the stored procedure `public.get_account_settings($1)`.
+
+        Response:
+            Returns default account IDs, names, and codes for sales, purchase, receivable, payable, and taxes.
+
+        Purpose:
+            Provides default account settings configuration for Admin.
+    """
+    response = {'code': 0, 'status': True}
+
+    if not dictionary['data'].get('admin_manage_settings'):
+        return {
+            'code': 0,
+            'message': 'Access Denied.',
+            'status': True
+        }
+
+    res = await DatabaseHandler.execute_query(
+        "CALL public.get_account_settings($1)",
+        params=[json.dumps({})]
+    )
+
+    if res.get('status') and res.get('data'):
+        res_data = res.get('data')
+        if isinstance(res_data, dict):
+            response.update(res_data)
+        elif isinstance(res_data, list):
+            response['data'] = res_data
+    else:
+        response.update({'code': 1, 'status': False, 'message': res.get('message', 'Internal Server Error')})
+
+    return response
+
+
+@router.post(
+    '/edit-account-settings',
+    tags=["Settings"],
+    summary="Edit Account Settings",
+    description="Updates system default account settings for Admin."
+)
+@log_api_activity("Settings", "EditAccountSettings")
+@admin_login_required
+async def edit_account_settings(
+    request: Request,
+    body: EditAccountSettingsRequest = Body(...),
+    dictionary: dict = Depends(get_auth_dictionary)
+):
+    """
+        Input Handling:
+            Accepts default account IDs in the request body.
+
+        Permission Validation:
+            Validates admin token via @admin_login_required and checks 'admin_manage_settings'.
+
+        Database Integration:
+            Calls the stored procedure `public.edit_account_settings($1)`.
+
+        Response:
+            Returns success or failure status and message.
+
+        Purpose:
+            Updates system-wide default account settings for Admin.
+    """
+    response = {'code': 0, 'status': True}
+
+    if not dictionary['data'].get('admin_manage_settings'):
+        return {
+            'code': 0,
+            'message': 'Access Denied.',
+            'status': True
+        }
+
+    data = dict(request.state.payload or (body.model_dump(exclude_unset=True) if hasattr(body, 'model_dump') else {}) or {})
+
+    res = await DatabaseHandler.execute_query(
+        "CALL public.edit_account_settings($1)",
+        params=[json.dumps(data)]
+    )
+
+    if res.get('status') and res.get('data'):
+        if isinstance(res.get('data'), dict):
+            response.update(res['data'])
+    else:
+        response.update({
+            'code': 1,
+            'status': False,
+            'message': res.get('message', 'Operation failed.')
         })
 
     return response

@@ -9,16 +9,17 @@ import glob
 import os
 import sys
 
-from sqlalchemy import create_engine, text
+from sqlalchemy import Column, create_engine, inspect, text
+from sqlalchemy.schema import CreateColumn
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
-from application import Base  # noqa: E402
-from config import db_url, sp_folder_path  # noqa: E402
-from services.hash_service import get_crypt_context  # noqa: E402
-from utils.db_utils import make_safe_url  # noqa: E402
+from application import Base
+from config import db_url, sp_folder_path
+from services.hash_service import get_crypt_context
+from utils.db_utils import make_safe_url
 
 
 def load_stored_procedures(conn):
@@ -35,6 +36,80 @@ def load_stored_procedures(conn):
                 print(f"Loaded stored procedure file: {os.path.basename(sql_file)}")
 
 
+def add_missing_model_columns(conn):
+    """Extend existing tables for the copied admin models without changing saved rows."""
+    inspector = inspect(conn)
+    existing_tables = set(inspector.get_table_names(schema="public"))
+    preparer = conn.dialect.identifier_preparer
+    for table in Base.metadata.tables.values():
+        if table.name not in existing_tables:
+            continue
+        present = {column["name"] for column in inspector.get_columns(table.name, schema="public")}
+        for column in table.columns:
+            if column.name in present:
+                continue
+            addition = Column(column.name, column.type, nullable=True, server_default=column.server_default)
+            definition = str(CreateColumn(addition).compile(dialect=conn.dialect))
+            table_name = preparer.format_table(table)
+            conn.execute(text(f"ALTER TABLE {table_name} ADD COLUMN IF NOT EXISTS {definition}"))
+            print(f"Added column: {table.name}.{column.name}")
+
+
+def migrate_geographic_masters(conn):
+    """Keep existing geographic IDs valid for the reference admin forms."""
+    inspector = inspect(conn)
+    pairs = (
+        ("industry_country_master", "country_master", "id, name"),
+        ("industry_state_master", "state_master", "id, name, country_id"),
+        ("industry_city_master", "city_master", "id, name, state_id"),
+    )
+    # The earlier migration used two sets of writable tables. Both API generations
+    # now read and write the reference tables, including the shared dropdowns.
+    for old, new, _ in pairs:
+        conn.execute(text(f"DROP TRIGGER IF EXISTS sync_geo_to_reference ON public.{old}"))
+        conn.execute(text(f"DROP TRIGGER IF EXISTS advance_legacy_geo_sequence ON public.{new}"))
+    conn.execute(text("DROP FUNCTION IF EXISTS public.sync_legacy_geo_master()"))
+    conn.execute(text("DROP FUNCTION IF EXISTS public.advance_legacy_geo_sequence()"))
+
+    tables = ("industry", "mobile_users", "settings")
+    legacy_fks = {table: [fk for fk in inspector.get_foreign_keys(table, schema="public")
+                          if fk["referred_table"] in {old for old, _, _ in pairs}]
+                  for table in tables}
+    if not any(legacy_fks.values()):
+        return
+
+    for old, new, columns in pairs:
+        conn.execute(text(
+            f"INSERT INTO public.{new} ({columns}) SELECT {columns} FROM public.{old} "
+            "ON CONFLICT (id) DO NOTHING"
+        ))
+        conn.execute(text(
+            f"SELECT setval(pg_get_serial_sequence('public.{new}', 'id'), "
+            f"COALESCE((SELECT MAX(id) FROM public.{new}), 1), "
+            f"EXISTS (SELECT 1 FROM public.{new}))"
+        ))
+
+    replacements = {
+        "industry_country_master": "country_master",
+        "industry_state_master": "state_master",
+        "industry_city_master": "city_master",
+    }
+    quote = conn.dialect.identifier_preparer.quote
+    for table_name, constraints in legacy_fks.items():
+        for constraint in constraints:
+            replacement = replacements.get(constraint["referred_table"])
+            if not replacement or not constraint.get("name"):
+                continue
+            columns = ", ".join(quote(name) for name in constraint["constrained_columns"])
+            referred = ", ".join(quote(name) for name in constraint["referred_columns"])
+            conn.execute(text(f"ALTER TABLE public.{quote(table_name)} DROP CONSTRAINT {quote(constraint['name'])}"))
+            conn.execute(text(
+                f"ALTER TABLE public.{quote(table_name)} ADD CONSTRAINT {quote(constraint['name'])} "
+                f"FOREIGN KEY ({columns}) REFERENCES public.{quote(replacement)} ({referred})"
+            ))
+            print(f"Updated geographic reference: {table_name}.{columns}")
+
+
 def seed_master_data(conn):
     # 1. User types
     conn.execute(text("""
@@ -46,7 +121,7 @@ def seed_master_data(conn):
     # 2. Subscription statuses
     conn.execute(text("""
         INSERT INTO subscriptions_status_master (name)
-        SELECT v FROM (VALUES ('Draft'), ('Active'), ('Live'), ('Expired'), ('Cancelled')) AS t(v)
+        SELECT v FROM (VALUES ('Draft'), ('Active'), ('Expired'), ('Cancelled')) AS t(v)
         WHERE NOT EXISTS (SELECT 1 FROM subscriptions_status_master WHERE LOWER(TRIM(name)) = LOWER(t.v));
     """))
 
@@ -60,7 +135,7 @@ def seed_master_data(conn):
             ('Cash', 'CASH'),
             ('Online Gateway', 'ONLINE')
         ) AS t(v, c)
-        WHERE NOT EXISTS (SELECT 1 FROM payment_type_master WHERE LOWER(TRIM(name)) = LOWER(t.v));
+        WHERE NOT EXISTS (SELECT 1 FROM payment_type_master WHERE LOWER(TRIM(name)) = LOWER(t.v) OR LOWER(TRIM(code)) = LOWER(t.c));
     """))
 
     # 4. Models registry
@@ -117,13 +192,17 @@ def seed_master_data(conn):
     """), {"pw": hashed_pw, "tid": admin_type_id, "rid": admin_role_id})
 
 
-def init_database(target_url: str = None):
+def init_database(target_url: str | None = None) -> None:
     url = make_safe_url(target_url or db_url)
     engine = create_engine(url)
-    Base.metadata.create_all(bind=engine)
     with engine.begin() as conn:
-        load_stored_procedures(conn)
+        Base.metadata.create_all(bind=conn)
+        add_missing_model_columns(conn)
+        migrate_geographic_masters(conn)
         seed_master_data(conn)
+        with open(os.path.join(BASE_DIR, "data", "seed_accounting_defaults.sql"), encoding="utf-8") as seed:
+            conn.exec_driver_sql(seed.read())
+        load_stored_procedures(conn)
     print(f"Database initialized successfully: {url}")
 
 

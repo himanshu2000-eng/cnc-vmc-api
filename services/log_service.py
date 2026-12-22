@@ -6,7 +6,7 @@ import ast
 from functools import wraps
 from typing import final
 
-from fastapi import Request
+from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 
 from config import logfolderpath
@@ -98,18 +98,10 @@ def log_api_activity(base_folder, file_name):
             timestamp  = start_time.strftime('%Y-%m-%d %H:%M:%S')
 
             # ── Request metadata ─────────────────────────────────────────────
-            request_headers = dict(request.headers)
-            client_ip       = request.headers.get("X-Real-IP") or (
-                               request.client.host if request.client else "N/A")
-            user_agent      = request.headers.get("User-Agent", "N/A")
-            source_origin   = request.headers.get("Origin", "N/A")
-            endpoint        = request.url.path
-            method          = request.method
-            url             = str(request.url)
-            query_params    = dict(request.query_params)
-            cookies         = dict(request.cookies)
-
-            # ── Read body once, replay for handler ───────────────────────────
+            client_ip = request.client.host if request.client else "N/A"
+            endpoint = request.scope.get("route")
+            endpoint = getattr(endpoint, "path", request.url.path)
+            method = request.method
             raw_body = await request.body()
 
             async def _receive():
@@ -131,12 +123,6 @@ def log_api_activity(base_folder, file_name):
                 request_body = raw_body.decode("utf-8", errors="replace")
 
             # ── Form data ─────────────────────────────────────────────────────
-            try:
-                form_data = dict(await request.form()) if (
-                    "form" in request.headers.get("content-type", "")) else {}
-            except Exception:
-                form_data = {}
-
             # ── Parse + decrypt payload, attach to request.state ─────────────
             payload = get_final_json(request_body, 'request')
             request.state.payload = payload   # <── handler reads from here
@@ -162,43 +148,15 @@ def log_api_activity(base_folder, file_name):
                 end_time      = datetime.datetime.now(datetime.timezone.utc)
                 response_time = round((end_time - start_time).total_seconds() * 1000,2)
 
-                # ── Parse response body ───────────────────────────────────────
-                try:
-                    resp_body_bytes   = response.body
-                    resp_content_type = response.media_type or ""
-                    if "application/json" in resp_content_type:
-                        response_data = json.loads(resp_body_bytes)
-                    else:
-                        response_data = resp_body_bytes.decode("utf-8", errors="replace")
-                except Exception:
-                    response_data = "<unable to read response body>"
-
-                response_json = get_final_json(response_data, 'response')
-                status_code   = response.status_code
-
-                # ── Build + write log entry ───────────────────────────────────
-                log_entry = (
-                    f"Time (UTC): {timestamp} UTC\n"
-                    f"Client IP: {client_ip}\n"
-                    f"User Agent: {user_agent}\n"
-                    f"Endpoint: {endpoint}\n"
-                    f"Method: {method}\n"
-                    f"URL: {url}\n"
-                    f"Query Parameters: {query_params}\n"
-                    f"Form Data: {form_data}\n"
-                    f"Cookies: {cookies}\n"
-                    f"Source Origin: {source_origin}\n"
-                    f"Request Headers: {request_headers}\n"
-                    f"Request Body: {request_body}\n"
-                    f"Response Time: {response_time} ms\n"
-                    f"Response Status Code: {status_code}\n"
-                    f"Response: {response_json}\n"
-                    "\n----------------------------------------------------\n\n"
-                ) 
-                logger.info(log_entry)
-
+                # Never persist credentials, session tokens or document contents.
+                logger.info(
+                    "%s %s %s client=%s status=%s duration_ms=%s",
+                    timestamp, method, endpoint, client_ip, response.status_code, response_time,
+                )
                 return response
 
+            except HTTPException:
+                raise
             except Exception:
                 logger.error(
                     "An error occurred while processing the log request",

@@ -1,18 +1,13 @@
 import json
-
 from fastapi import APIRouter, Request, Depends
-
 from sqlalchemy import Column, Integer, String
-
 from application import Base
-
 from services.db_service import DatabaseHandler
-
 from services.log_service import log_api_activity
-
 from application.models.mobile_users import login_required, get_auth_dictionary
 
 router = APIRouter()
+
 
 class account_move_fuel_invoice_type_master(Base):
     __tablename__ = 'account_move_fuel_invoice_type_master'
@@ -20,6 +15,7 @@ class account_move_fuel_invoice_type_master(Base):
     id = Column(Integer, primary_key=True)
     code = Column(String)
     name = Column(String)
+
 
 @router.get(
     '/get-account-move-fuel-invoice-type-master-dropdown',

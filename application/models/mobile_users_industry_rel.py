@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Body, Request, Depends
-from sqlalchemy import Column, ForeignKey, Integer
+from sqlalchemy import Boolean, Column, ForeignKey, Integer
 from application import Base
 from services.log_service import log_api_activity
 from services.db_service import DatabaseHandler
@@ -23,13 +23,14 @@ class mobile_users_industry_rel(Base):
     industry_id = Column(Integer, ForeignKey("industry.id"), nullable=True)
     mobile_user_id = Column(Integer, ForeignKey("mobile_users.id"), nullable=True)
     user_role_id = Column(Integer, ForeignKey("user_role.id"), nullable=True)
+    has_all_branch_access = Column(Boolean, nullable=True, default=True)
 
 
 @router.post(
     '/create-mobile-users-industry-rel',
     tags=["Mobile Users Industry Rel"],
     summary="Create Mobile User Industry Relation",
-    description="Endpoint for creating a new relation between a mobile user and a industry with a user role.",
+    description="Endpoint for creating a new relation between a mobile user and a fuel station with a user role.",
     responses={
         200: {
             "description": "Successful Response",
@@ -41,7 +42,7 @@ class mobile_users_industry_rel(Base):
                             "value": {
                                 "code": 0,
                                 "status": True,
-                                "message": "Mobile user industry relation created successfully.",
+                                "message": "Mobile user fuel station relation created successfully.",
                                 "data": {"id": 1}
                             }
                         },
@@ -80,7 +81,7 @@ async def create_mobile_users_industry_rel(
             Returns `{ 'code': 0, 'status': True, 'message': '...', 'data': {'id': ...} }` on success or error response on failure.
 
         Purpose:
-            Associates a mobile user with a industry and role.
+            Associates a mobile user with a fuel station and role.
     """
     response = {'code': 0, 'status': True}
     data = request.state.payload
@@ -117,7 +118,7 @@ async def create_mobile_users_industry_rel(
     '/delete-mobile-users-industry-rel/{rec_id}',
     tags=["Mobile Users Industry Rel"],
     summary="Delete Mobile User Industry Relation",
-    description="Endpoint for deleting a mobile user industry relation record by ID.",
+    description="Endpoint for deleting a mobile user fuel station relation record by ID.",
     responses={
         200: {
             "description": "Successful Response",
@@ -167,7 +168,7 @@ async def delete_mobile_users_industry_rel(
             Returns `{ 'code': 0, 'status': True, 'message': 'Record has been deleted successfully!' }` or error message on failure.
 
         Purpose:
-            Deletes a mobile user industry relation.
+            Deletes a mobile user fuel station relation.
     """
     response = {'code': 0, 'status': True}
 
@@ -203,7 +204,7 @@ async def delete_mobile_users_industry_rel(
     '/get-mobile-users-industry-rel-list',
     tags=["Mobile Users Industry Rel"],
     summary="Get Mobile User Industry Relation List",
-    description="Endpoint for retrieving a paginated list of mobile user industry relations filtered by user_id.",
+    description="Endpoint for retrieving a paginated list of mobile user fuel station relations filtered by user_id.",
     responses={
         200: {
             "description": "Successful Response",
@@ -266,7 +267,7 @@ async def get_mobile_users_industry_rel_list(
             Returns `{ 'code': 0, 'status': True, 'total_records': ..., 'total_pages': ..., 'page_size': ..., 'data': [...] }`.
 
         Purpose:
-            Retrieves list of mobile user industry relations filtered by user_id.
+            Retrieves list of mobile user fuel station relations filtered by user_id.
     """
     response = {'code': 0, 'status': True}
     data = request.state.payload
@@ -337,7 +338,7 @@ async def get_mobile_users_industry_rel_list(
 
 
 @router.post(
-    '/get-fuel-station-mobile-users-rel-list',
+    '/get-industry-mobile-users-rel-list',
     tags=["Mobile Users Industry Rel"],
     summary="Get Industry Mobile Users Relation List",
     description="Endpoint for retrieving a paginated list of mobile user relations filtered by industry_id.",

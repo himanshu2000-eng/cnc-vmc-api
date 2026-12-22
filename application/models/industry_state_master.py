@@ -78,7 +78,7 @@ async def get_industry_state_master_list(
             Records activity log via `@log_api_activity("IndustryStateMaster", "GetList")`.
 
         Database Integration:
-            Invokes stored procedure `CALL public.get_industry_state_master_list($1)` 
+            Invokes stored procedure `CALL public.get_industry_state_master_list($1)`
             passing serialized JSON payload.
 
         Response Processing:
@@ -100,7 +100,7 @@ async def get_industry_state_master_list(
             'status': True
         }
 
- 
+
     page = body.page or 1
     limit = body.limit or 80
     redis_cache_records_limit = ProjectConfig.get("redis_cache_records_limit", 0)
@@ -167,7 +167,7 @@ async def create_industry_state_master(
             Records activity log via `@log_api_activity("IndustryStateMaster", "Create")`.
 
         Database Integration:
-            Invokes stored procedure `CALL public.create_industry_state_master($1)` 
+            Invokes stored procedure `CALL public.create_industry_state_master($1)`
             passing serialized JSON payload.
 
         Response:
@@ -243,14 +243,14 @@ async def update_industry_state_master(
 ):
     """
         Input Handling:
-            Receives JSON request payload containing mandatory `res_id` or `id` (int) 
+            Receives JSON request payload containing mandatory `res_id` or `id` (int)
             and optional `name` (string) and `country_id` (int).
 
         Permission Validation:
             Records activity log via `@log_api_activity("IndustryStateMaster", "Update")`.
 
         Database Integration:
-            Invokes stored procedure `CALL public.update_industry_state_master($1)` 
+            Invokes stored procedure `CALL public.update_industry_state_master($1)`
             passing serialized JSON payload.
 
         Response:
@@ -332,7 +332,7 @@ async def delete_industry_state_master(
             Records activity log via `@log_api_activity("IndustryStateMaster", "Delete")`.
 
         Database Integration:
-            Invokes stored procedure `CALL public.delete_industry_state_master($1)` 
+            Invokes stored procedure `CALL public.delete_industry_state_master($1)`
             passing serialized JSON payload `{"rec_id": state_id}`.
 
         Response:
@@ -369,68 +369,3 @@ async def delete_industry_state_master(
         })
 
     return response
-
-
-@router.get('/get-state-dropdown',
-            tags=["Industry State Master"],
-            summary="Get State Dropdown",
-            description="Retrieves all state records (id, name) for India-based dropdown selection without caching.",
-            responses={
-                200: {
-                    "description": "Successful Response",
-                    "content": {
-                        "application/json": {
-                            "examples": {
-                                "success": {
-                                    "summary": "State dropdown fetched successfully",
-                                    "value": {
-                                        "code": 0,
-                                        "status": True,
-                                        "data": [
-                                            {"id": 1, "name": "Gujarat"},
-                                            {"id": 2, "name": "Maharashtra"}
-                                        ]
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            })
-@log_api_activity("IndustryStateMaster", "GetDropdown")
-@login_required
-async def get_state_dropdown(
-    request: Request,
-    dictionary: dict = Depends(get_auth_dictionary)
-):
-    """
-        Input Handling:
-            Receives optional JSON request payload.
-
-        Permission Validation:
-            Records activity log via `@log_api_activity("IndustryStateMaster", "GetDropdown")`.
-
-        Database Integration:
-            Invokes stored procedure `CALL public.get_state_dropdown($1)`.
-
-        Response:
-            Returns code=0, status=True, and list of state objects (id, name) without caching.
-    """
-    response = {'code': 0, 'status': True}
-
-    res = await DatabaseHandler.execute_query(
-        "CALL public.get_state_dropdown($1)",
-        params=[json.dumps({})]
-    )
-
-    if res['status']:
-        sp_data = res.get('data')
-        if isinstance(sp_data, dict):
-            response.update(sp_data)
-        elif isinstance(sp_data, list):
-            response['data'] = sp_data
-    else:
-        response.update({'code': 1, 'message': 'Internal Server Error', 'status': False})
-
-    return response
-

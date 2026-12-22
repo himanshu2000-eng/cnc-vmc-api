@@ -1,0 +1,15 @@
+{% extends "email_templates/base_email.html" %}
+
+{% block content %}
+    <br>
+    <strong>Dear {{name}},</strong>
+    <p>
+        We are pleased to inform you that your KYC (Know Your Customer) process has been approved.<br>
+        You can now fully access all features of your account, including creating wallets and performing transactions.
+    </p>
+    <p>
+        Thank you for your patience during the verification process. If you have any questions or need assistance, please feel free to reach out to our support team.
+    </p>
+    <strong>Welcome aboard,</strong><br>
+    <strong>{{ company_name }} Team</strong><br>
+{% endblock %}

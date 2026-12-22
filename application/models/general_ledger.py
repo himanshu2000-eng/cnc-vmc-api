@@ -19,35 +19,24 @@ Nothing here writes to the accounting tables.
 from __future__ import annotations
 
 import os
-
 import shutil
-
 import tempfile
-
 from datetime import datetime, timezone
-
 from html import escape as html_escape
-
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Body, Depends, Request
-
 from fastapi.responses import FileResponse, JSONResponse
-
 from starlette.background import BackgroundTask
-
 from starlette.concurrency import run_in_threadpool
 
 from application.models.mobile_users import get_auth_dictionary, login_required
-
 from application.schemas.request.general_ledger import (
     GeneralLedgerExportRequest,
     GeneralLedgerFilterRequest,
     GeneralLedgerTransactionsRequest,
 )
-
 from services import general_ledger_service as gl
-
 from services.log_service import log_api_activity
 
 router = APIRouter()
@@ -65,14 +54,20 @@ _TXN_COLUMNS = (
     ("Balance", 15),
 )
 
+
+# ---------------------------------------------------------------------------
+# Shared helpers
+# ---------------------------------------------------------------------------
 def _error(message: str, status_code: int = 200) -> JSONResponse:
     return JSONResponse(status_code=status_code, content={"code": 1, "status": False, "message": message})
+
 
 def _guard(dictionary: Any) -> Optional[JSONResponse]:
     """Admin OR client reporting permission, enforced server-side."""
     if gl.admin_reporting_access(dictionary) or gl.client_reporting_access(dictionary):
         return None
     return _error("Access Denied.", status_code=403)
+
 
 async def _resolve(body: Dict[str, Any], dictionary: Any):
     """Validate + authorise; returns (filters, scope, station_ids).
@@ -95,6 +90,7 @@ async def _resolve(body: Dict[str, Any], dictionary: Any):
         filters["account_ids"] = account_ids
     return filters, scope, station_ids
 
+
 def _safe_filename(filters: Dict[str, Any], scope: str, extension: str) -> str:
     stem = "general-ledger_{}_{}_{}".format(
         filters["date_from"], filters["date_to"], scope
@@ -102,13 +98,23 @@ def _safe_filename(filters: Dict[str, Any], scope: str, extension: str) -> str:
     safe = "".join(ch if ch.isalnum() or ch in "-_." else "-" for ch in stem)
     return f"{safe}.{extension}"
 
+
 def _amount(value: Any) -> float:
     """Float only at the spreadsheet / HTML boundary, never for arithmetic."""
     return float(gl.to_decimal(value))
 
+
 def _format_money(value: Any) -> str:
     return f"{gl.currency_payload()['symbol']}{_amount(value):,.2f}"
 
+
+# ---------------------------------------------------------------------------
+# Streaming export writers (bounded memory)
+# ---------------------------------------------------------------------------
+# Both writers consume ``gl.iter_export_chunks()`` exactly once and write the
+# artefact row by row into an open file handle.  The router never materialises
+# the filtered ledger (nor even a list of account sections) in memory: only the
+# account section currently being written is alive.
 _XLSX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 _PDF_STYLE = """
@@ -119,11 +125,11 @@ _PDF_STYLE = """
                    font-size: 8pt; color: #64748b; }
 }
 body { font-family: "DejaVu Sans", Arial, sans-serif; font-size: 8.5pt; color: #0f172a; }
-h1 { font-size: 15pt; color: #094E90; margin: 0 0 4px 0; }
+h1 { font-size: 15pt; color: #063bea; margin: 0 0 4px 0; }
 p.meta { font-size: 8pt; color: #334155; margin: 0 0 2px 0; }
 table.ledger { width: 100%; border-collapse: collapse; margin-top: 8px; }
 table.ledger thead { display: table-header-group; }
-table.ledger th { background: #094E90; color: #ffffff; text-align: left;
+table.ledger th { background: #063bea; color: #ffffff; text-align: left;
                   padding: 3px 4px; font-size: 8pt; }
 table.ledger td { padding: 2px 4px; border-bottom: 0.5px solid #cbd5e1; vertical-align: top; }
 table.ledger td.num, table.ledger th.num { text-align: right; white-space: nowrap; }
@@ -136,6 +142,7 @@ table.totals td.num { text-align: right; font-weight: bold; }
 footer.report-footer { margin-top: 10px; font-size: 7.5pt; color: #475569; }
 """
 
+
 def _excel_date(value: Any) -> Any:
     """Real ``datetime.date`` cell value when possible (Excel date formatting)."""
     try:
@@ -143,11 +150,13 @@ def _excel_date(value: Any) -> Any:
     except (TypeError, ValueError):
         return value
 
+
 def _xlsx_amount(value: Any) -> Optional[float]:
     """Float only at the spreadsheet boundary; ``None`` keeps empty cells empty."""
     if value is None:
         return None
     return _amount(value)
+
 
 async def _write_xlsx_stream(handle: Any, meta: Dict[str, Any], sections: Any) -> int:
     """Stream one xlsx workbook into ``handle`` (openpyxl write-only workbook).
@@ -298,6 +307,7 @@ async def _write_xlsx_stream(handle: Any, meta: Dict[str, Any], sections: Any) -
     workbook.save(handle)
     return accounts
 
+
 async def _write_pdf_html_stream(handle: Any, meta: Dict[str, Any], sections: Any) -> int:
     """Stream the HTML document into ``handle`` account by account.
 
@@ -422,6 +432,7 @@ async def _write_pdf_html_stream(handle: Any, meta: Dict[str, Any], sections: An
     )
     return accounts
 
+
 def _render_pdf_file(html_path: str, pdf_path: str) -> None:
     """Render the streamed HTML temp file to a PDF temp file (WeasyPrint)."""
     try:
@@ -436,10 +447,15 @@ def _render_pdf_file(html_path: str, pdf_path: str) -> None:
     except Exception as exc:
         raise RuntimeError(f"WeasyPrint PDF rendering failed: {exc}") from exc
 
+
 def _cleanup_export_dir(path: str) -> None:
     """Background task: remove the temporary export directory after the response."""
     shutil.rmtree(path, ignore_errors=True)
 
+
+# ---------------------------------------------------------------------------
+# Endpoints
+# ---------------------------------------------------------------------------
 @router.post(
     "/reports/general-ledger",
     tags=["General Ledger"],
@@ -478,6 +494,7 @@ async def get_general_ledger_summary(
         gl.error_logger.exception("General Ledger summary failed")
         return _error("Unable to build the General Ledger summary.")
     return {"code": 0, "status": True, "data": data}
+
 
 @router.post(
     "/reports/general-ledger/transactions",
@@ -518,6 +535,7 @@ async def get_general_ledger_transactions(
         gl.error_logger.exception("General Ledger transactions failed")
         return _error("Unable to load the General Ledger transactions.")
     return {"code": 0, "status": True, "data": data}
+
 
 @router.post(
     "/reports/general-ledger/export",

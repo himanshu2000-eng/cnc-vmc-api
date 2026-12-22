@@ -64,7 +64,7 @@ BEGIN
     result := jsonb_build_object(
         'code', 0,
         'status', true,
-        'message', 'Mobile user industry relation created successfully.',
+        'message', 'Mobile user fuel station relation created successfully.',
         'data', jsonb_build_object('id', v_new_id)
     );
 END;
@@ -109,7 +109,7 @@ BEGIN
 
     -- If user's active industry_id matches the relation being deleted
     IF EXISTS (SELECT 1 FROM mobile_users WHERE id = v_user_id AND industry_id = v_fs_id) THEN
-        -- Find another industry for this user
+        -- Find another fuel station for this user
         SELECT industry_id
         INTO v_next_fs_id
         FROM mobile_users_industry_rel
@@ -163,6 +163,8 @@ BEGIN
     LEFT JOIN user_type ut ON ut.id = u.type_id
     WHERE (v_user_id IS NULL OR r.mobile_user_id = v_user_id)
       AND (v_industry_id IS NULL OR r.industry_id = v_industry_id)
+      AND COALESCE(u.is_fuel_customer, FALSE) = FALSE
+      AND COALESCE(u.is_fuel_vendor, FALSE) = FALSE
       AND LOWER(TRIM(COALESCE(ut.name, ''))) = 'client';
 
     -- 2. Calculate pages
@@ -190,6 +192,8 @@ BEGIN
         LEFT JOIN user_type ut ON ut.id = u.type_id
         LEFT JOIN user_role ur ON ur.id = r.user_role_id
         WHERE (v_user_id IS NULL OR r.mobile_user_id = v_user_id)
+            AND COALESCE(u.is_fuel_customer, FALSE) = FALSE
+            AND COALESCE(u.is_fuel_vendor, FALSE) = FALSE
             AND (v_industry_id IS NULL OR r.industry_id = v_industry_id)
             AND LOWER(TRIM(COALESCE(ut.name, ''))) = 'client'
         ORDER BY r.id DESC
@@ -239,7 +243,8 @@ BEGIN
     LEFT JOIN user_type ut ON ut.id = u.type_id
     WHERE (v_user_id IS NULL OR r.mobile_user_id = v_user_id)
       AND (v_industry_id IS NULL OR r.industry_id = v_industry_id)
-    ;
+      AND (v_user_id IS NOT NULL OR
+           (NOT COALESCE(u.is_fuel_customer, FALSE) AND NOT COALESCE(u.is_fuel_vendor, FALSE)));
 
     -- 2. Calculate pages
     IF v_total_records IS NOT NULL AND v_total_records > 0 THEN
@@ -266,6 +271,8 @@ BEGIN
         LEFT JOIN user_type ut ON ut.id = u.type_id
         LEFT JOIN user_role ur ON ur.id = r.user_role_id
         WHERE (v_user_id IS NULL OR r.mobile_user_id = v_user_id)
+            AND (v_user_id IS NOT NULL OR
+           (NOT COALESCE(u.is_fuel_customer, FALSE) AND NOT COALESCE(u.is_fuel_vendor, FALSE)))
             AND (v_industry_id IS NULL OR r.industry_id = v_industry_id)
         ORDER BY r.id DESC
         LIMIT v_limit OFFSET v_offset

@@ -14,7 +14,7 @@ BEGIN
         RETURN;
     END IF;
 
-    INSERT INTO industry_state_master(name, country_id) 
+    INSERT INTO state_master(name, country_id)
     VALUES (TRIM(sname), c_id);
 
     result := json_build_object('success', true);
@@ -39,7 +39,7 @@ BEGIN
         RETURN;
     END IF;
 
-    UPDATE industry_state_master
+    UPDATE state_master
     SET
         name = CASE
             WHEN sname = '' THEN NULL
@@ -78,8 +78,8 @@ DECLARE
 BEGIN
     SELECT COUNT(fsm.id)
     INTO total_records
-    FROM industry_state_master fsm
-    LEFT JOIN industry_country_master fcm ON fcm.id = fsm.country_id
+    FROM state_master fsm
+    LEFT JOIN country_master fcm ON fcm.id = fsm.country_id
     WHERE (filter_country_id IS NULL OR filter_country_id <= 0 OR fsm.country_id = filter_country_id)
       AND (
           search_word IS NULL OR
@@ -110,8 +110,8 @@ BEGIN
             fsm.name,
             fsm.country_id,
             fcm.name AS country_id_name
-        FROM industry_state_master fsm
-        LEFT JOIN industry_country_master fcm ON fcm.id = fsm.country_id
+        FROM state_master fsm
+        LEFT JOIN country_master fcm ON fcm.id = fsm.country_id
         WHERE (filter_country_id IS NULL OR filter_country_id <= 0 OR fsm.country_id = filter_country_id)
           AND (
               search_word IS NULL OR
@@ -151,7 +151,7 @@ BEGIN
     END IF;
 
     BEGIN
-        DELETE FROM industry_state_master WHERE id = rec_id;
+        DELETE FROM state_master WHERE id = rec_id;
         result := json_build_object('success', true);
     EXCEPTION
         WHEN foreign_key_violation THEN
@@ -159,29 +159,3 @@ BEGIN
     END;
 END;
 $BODY$;
-
-
--- 5. Get State Dropdown Procedure
-DROP PROCEDURE IF EXISTS public.get_state_dropdown;
-CREATE OR REPLACE PROCEDURE public.get_state_dropdown(
-	INOUT result json DEFAULT NULL::json)
-LANGUAGE 'plpgsql'
-AS $BODY$
-DECLARE
-    states_data JSON;
-BEGIN
-    SELECT COALESCE(json_agg(t), '[]'::json) INTO states_data
-    FROM (
-        SELECT id, name
-        FROM industry_state_master
-        ORDER BY name ASC
-    ) t;
-
-    result := json_build_object(
-        'code', 0,
-        'status', true,
-        'data', states_data
-    );
-END;
-$BODY$;
-

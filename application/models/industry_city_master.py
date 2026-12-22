@@ -79,7 +79,7 @@ async def get_industry_city_master_list(
             Records activity log via `@log_api_activity("IndustryCityMaster", "GetList")`.
 
         Database Integration:
-            Invokes stored procedure `CALL public.get_industry_city_master_list($1)` 
+            Invokes stored procedure `CALL public.get_industry_city_master_list($1)`
             passing serialized JSON payload.
 
         Caching:
@@ -283,7 +283,7 @@ async def update_industry_city_master(
 ):
     """
         Input Handling:
-            Receives JSON request payload containing mandatory `res_id` or `id` (int) 
+            Receives JSON request payload containing mandatory `res_id` or `id` (int)
             and optional `name` (string) and `state_id` (int).
 
         Permission Validation:
@@ -374,7 +374,7 @@ async def delete_industry_city_master(
             Records activity log via `@log_api_activity("IndustryCityMaster", "Delete")`.
 
         Database Integration:
-            Invokes stored procedure `CALL public.delete_industry_city_master($1)` 
+            Invokes stored procedure `CALL public.delete_industry_city_master($1)`
             passing serialized JSON payload `{"rec_id": city_id}`.
 
         Response:
@@ -411,101 +411,3 @@ async def delete_industry_city_master(
         response.update({'code': 1, 'status': False})
 
     return response
-
-
-@router.get('/get-city-dropdown',
-            tags=["Industry City Master"],
-            summary="Get City Dropdown",
-            description="Retrieves list of cities (id, name, state_id) for a specific state_id. Requires state_id; returns empty data list if state_id is missing or invalid. Cached state-wise.",
-            responses={
-                200: {
-                    "description": "Successful Response",
-                    "content": {
-                        "application/json": {
-                            "examples": {
-                                "success": {
-                                    "summary": "City dropdown fetched successfully",
-                                    "value": {
-                                        "code": 0,
-                                        "status": True,
-                                        "data": [
-                                            {"id": 1, "name": "Ahmedabad", "state_id": 1},
-                                            {"id": 2, "name": "Surat", "state_id": 1}
-                                        ]
-                                    }
-                                },
-                                "empty": {
-                                    "summary": "Missing state_id",
-                                    "value": {
-                                        "code": 0,
-                                        "status": True,
-                                        "data": []
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            })
-@router.get('/get-city-dropdown/{state_id}', include_in_schema=False)
-@log_api_activity("IndustryCityMaster", "GetDropdown")
-@login_required
-async def get_city_dropdown(
-    request: Request,
-    state_id: Optional[int] = None,
-    dictionary: dict = Depends(get_auth_dictionary)
-):
-    """
-        Input Handling:
-            Receives JSON request payload containing optional `state_id` (int).
-
-        Permission Validation:
-            Records activity log via `@log_api_activity("IndustryCityMaster", "GetDropdown")`.
-
-        Caching:
-            If `state_id` is missing or <= 0, returns code=0, status=True, data=[].
-            Otherwise, uses Redis cache key `industry_city_dropdown_state_{state_id}`.
-
-        Database Integration:
-            Invokes stored procedure `CALL public.get_city_dropdown($1)`.
-    """
-    response = {'code': 0, 'status': True}
-
-    if not state_id or state_id <= 0:
-        response['data'] = []
-        return response
-
-    cache_key = f"industry_city_dropdown_state_{state_id}"
-
-    try:
-        cached_data = await cache.get(cache_key)
-        if cached_data:
-            response['data'] = json.loads(cached_data)
-            return response
-    except Exception:
-        pass
-
-    res = await DatabaseHandler.execute_query(
-        "CALL public.get_city_dropdown($1)",
-        params=[json.dumps({'state_id': state_id})]
-    )
-
-    if res['status']:
-        sp_data = res.get('data')
-        cities_list = []
-        if isinstance(sp_data, dict):
-            cities_list = sp_data.get('data', [])
-        elif isinstance(sp_data, list):
-            cities_list = sp_data
-        
-        response['data'] = cities_list
-
-        try:
-            await cache.set(cache_key, json.dumps(cities_list), ex=CACHE_DEFAULT_TIMEOUT)
-        except Exception:
-            pass
-    else:
-        response.update({'code': 1, 'message': 'Internal Server Error', 'status': False})
-
-    return response
-

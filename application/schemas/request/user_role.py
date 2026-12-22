@@ -15,7 +15,7 @@ class CreateUserRoleRequest(BaseModel):
     })
 
     name: str = Field(..., min_length=1, description="Name of the user role.", examples=["Manager"])
-    industry_id: Optional[int] = Field(None, description="ID of the industry.", examples=[1])
+    industry_id: Optional[int] = Field(None, description="ID of the fuel station.", examples=[1])
     admin_manage_users: Optional[bool] = Field(False, description="Flag indicating if role can manage users.", examples=[True])
     admin_manage_roles: Optional[bool] = Field(False, description="Flag indicating if role can manage roles.", examples=[True])
     admin_manage_master_data: Optional[bool] = Field(False, description="Flag indicating if role can manage master data.", examples=[True])
@@ -51,7 +51,7 @@ class UpdateUserRoleRequest(BaseModel):
 
     id: int = Field(..., description="User role ID to update.", examples=[1])
     name: Optional[str] = Field(None, description="Updated role name.", examples=["Senior Manager"])
-    industry_id: Optional[int] = Field(None, description="ID of the industry.", examples=[1])
+    industry_id: Optional[int] = Field(None, description="ID of the fuel station.", examples=[1])
     admin_manage_users: Optional[bool] = Field(None, description="Updated manage users permission.", examples=[True])
     admin_manage_roles: Optional[bool] = Field(None, description="Updated manage roles permission.", examples=[True])
     admin_manage_master_data: Optional[bool] = Field(None, description="Updated manage master data permission.", examples=[True])
@@ -85,7 +85,7 @@ class GetUserRoleListRequest(BaseModel):
     })
 
     id: Optional[int] = Field(None, description="Filter by specific user role ID.", examples=[1])
-    industry_id: Optional[int] = Field(None, description="Filter list by industry ID.", examples=[1])
+    industry_id: Optional[int] = Field(None, description="Filter list by fuel station ID.", examples=[1])
     page: Optional[int] = Field(1, ge=1, description="Page number.", examples=[1])
     limit: Optional[int] = Field(80, ge=-1, description="Records limit per page.", examples=[80])
     column: Optional[Literal["name"]] = Field(None, description="Column name for search", examples=["name"])
@@ -122,7 +122,7 @@ class CreateClientUserRoleRequest(BaseModel):
     })
 
     name: str = Field(..., min_length=1, description="Name of the client user role.", examples=["Station Manager"])
-    industry_id: Optional[int] = Field(None, description="ID of the industry.", examples=[1])
+    industry_id: Optional[int] = Field(None, description="ID of the fuel station.", examples=[1])
     # View / Manage Permissions for Roles, Users, Customers, Vendors, Products, Fuel Types, Shift Types, Payment Types
     client_view_roles: Optional[bool] = Field(False)
     client_manage_roles: Optional[bool] = Field(False)
@@ -237,7 +237,7 @@ class UpdateClientUserRoleRequest(BaseModel):
 
     id: int = Field(..., description="Client user role ID to update.", examples=[1])
     name: Optional[str] = Field(None, description="Updated role name.", examples=["Senior Station Manager"])
-    industry_id: Optional[int] = Field(None, description="ID of the industry.", examples=[1])
+    industry_id: Optional[int] = Field(None, description="ID of the fuel station.", examples=[1])
     client_manage_operation: Optional[bool] = Field(None, description="Updated client manage operation permission.")
     client_manage_transaction: Optional[bool] = Field(None, description="Updated client manage transaction permission.")
 

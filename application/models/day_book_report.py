@@ -1,29 +1,24 @@
 """Day Book Report API (read-only)."""
-
 from __future__ import annotations
 
 import datetime as _dt
-
 from typing import Any
 
 from fastapi import APIRouter, Body, Depends, Request
-
 from fastapi.responses import JSONResponse, Response
 
 from application.models.mobile_users import get_auth_dictionary, login_required
-
 from application.schemas.request.day_book_report import DayBookFilterRequest
-
 from services import day_book_service as db
-
 from services import general_ledger_service as gl
-
 from services.log_service import log_api_activity
 
 router = APIRouter()
 
+
 def _error(message: str, status_code: int = 200) -> JSONResponse:
     return JSONResponse(status_code=status_code, content={"code": 1, "status": False, "message": message})
+
 
 def _apply_default_period(body: dict) -> None:
     has_from = bool(body.get("date_from"))
@@ -51,6 +46,7 @@ def _apply_default_period(body: dict) -> None:
             return
         body["date_from"] = parsed.replace(day=1).isoformat()
 
+
 async def _prepare(body: DayBookFilterRequest, dictionary: Any):
     payload = body.model_dump(exclude_none=True)
     if not (gl.admin_reporting_access(dictionary) or gl.client_reporting_access(dictionary)):
@@ -62,6 +58,7 @@ async def _prepare(body: DayBookFilterRequest, dictionary: Any):
         base["industry_ids"] = [station_id]
     scope, station_ids = await gl.resolve_scope(dictionary, base)
     return db.build_filters(payload, base), scope, station_ids
+
 
 @router.post("/reports/day-book", tags=["Day Book"], summary="Day Book Report")
 @log_api_activity("DayBook", "DayBookReport")
@@ -77,6 +74,7 @@ async def get_day_book(request: Request, body: DayBookFilterRequest = Body(defau
     except Exception:
         gl.error_logger.exception("Day Book report failed")
         return _error("The Day Book report could not be generated.", status_code=500)
+
 
 @router.post("/reports/day-book/export", tags=["Day Book"], summary="Export the Day Book Report")
 @log_api_activity("DayBook", "DayBookExport")

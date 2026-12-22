@@ -1,15 +1,10 @@
 from html import escape as html_escape
-
 import json
-
 import logging
-
 import re
-
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Body, Depends, Request, Response
-
 from fastapi.responses import JSONResponse
 
 from application.models.account_move import (
@@ -17,7 +12,6 @@ from application.models.account_move import (
     _render_pdf_with_chrome,
     _render_pdf_with_weasyprint,
 )
-
 from application.models.balance_sheet import (
     _format_currency,
     _format_ddmmyyyy,
@@ -25,14 +19,11 @@ from application.models.balance_sheet import (
     _has_client_reporting_access,
     _validate_iso_date,
 )
-
 from application.models.mobile_users import admin_login_required, get_auth_dictionary, login_required
-
 from application.models.report_station_filter import (
     context_industry_id,
     resolve_client_industry_ids,
 )
-
 from application.schemas.request.profit_and_loss import (
     GetAdminProfitAndLossAccountItemsRequest,
     GetAdminProfitAndLossRequest,
@@ -41,16 +32,13 @@ from application.schemas.request.profit_and_loss import (
     PrintAdminProfitAndLossRequest,
     PrintClientProfitAndLossRequest,
 )
-
 from config import filestore_url
-
 from services.db_service import DatabaseHandler
-
 from services.log_service import log_api_activity
 
 error_logger = logging.getLogger(__name__)
-
 router = APIRouter()
+
 
 def _build_pnl_payload(body: GetClientProfitAndLossRequest, fs_id: Optional[int] = None) -> dict:
     from_date = _validate_iso_date(body.from_date, "from_date")
@@ -87,6 +75,7 @@ def _build_pnl_payload(body: GetClientProfitAndLossRequest, fs_id: Optional[int]
         payload["comparison_periods"] = comp_periods
     return payload
 
+
 def _build_pnl_drilldown_payload(
     body: GetClientProfitAndLossAccountItemsRequest,
     fs_id: Optional[int] = None,
@@ -109,6 +98,7 @@ def _build_pnl_drilldown_payload(
     if to_date:
         payload["to_date"] = to_date
     return payload
+
 
 def _render_pnl_pdf_html(
     report: dict,
@@ -135,7 +125,7 @@ def _render_pnl_pdf_html(
         str(entity.get("reporting_country_name") or "").strip(),
     ]
     street = " · ".join(p for p in street_parts if p)
-    theme_color = "#094E90"
+    theme_color = "#063bea"
 
     columns = report.get("columns") or []
     rows = report.get("rows") or []
@@ -284,11 +274,12 @@ def _render_pnl_pdf_html(
     </tbody>
   </table>
   <footer class="report-footer">
-    <span>Generated from Nexora ERP ({html_escape(panel_label)})</span>
+    <span>Generated from Industry ERP ({html_escape(panel_label)})</span>
     <span>Period: {html_escape(period_display)}</span>
   </footer>
 </body>
 </html>"""
+
 
 async def _render_pnl_pdf_bytes(
     report: dict,
@@ -312,6 +303,7 @@ async def _render_pnl_pdf_bytes(
         except Exception as chrome_exc:
             error_logger.warning("Chrome PDF generation failed (%s), switching to WeasyPrint", str(chrome_exc))
     return _render_pdf_with_weasyprint(html_doc)
+
 
 @router.post(
     "/get-admin-profit-and-loss",
@@ -346,6 +338,7 @@ async def get_admin_profit_and_loss(
         "message": res.get("message", "Unable to retrieve Profit and Loss report."),
     }
 
+
 @router.post(
     "/get-admin-profit-and-loss-account-items",
     tags=["Admin Reporting"],
@@ -378,6 +371,7 @@ async def get_admin_profit_and_loss_account_items(
         "status": False,
         "message": res.get("message", "Unable to retrieve account items."),
     }
+
 
 @router.post(
     "/print-admin-profit-and-loss-report",
@@ -445,4 +439,163 @@ async def print_admin_profit_and_loss_report(
         )
     except Exception as exc:
         error_logger.exception("Failed to generate Admin Profit and Loss PDF")
+        return JSONResponse(status_code=500, content={"code": 1, "status": False, "message": str(exc)})
+
+
+@router.post(
+    "/get-client-profit-and-loss",
+    tags=["Client Reporting"],
+    summary="Get Client Profit and Loss Report",
+    description="Returns the Odoo 20-structured Profit and Loss (Income Statement) for the authenticated Industry.",
+)
+@log_api_activity("ProfitAndLoss", "GetClientProfitAndLoss")
+@login_required
+async def get_client_profit_and_loss(
+    request: Request,
+    body: GetClientProfitAndLossRequest = Body(default=GetClientProfitAndLossRequest()),
+    dictionary: dict = Depends(get_auth_dictionary),
+):
+    if not _has_client_reporting_access(dictionary):
+        return {"code": 1, "status": False, "message": "Access Denied."}
+
+    try:
+        fs_ids, error = await resolve_client_industry_ids(dictionary, body.industry_ids)
+    except ValueError as exc:
+        return {"code": 1, "status": False, "message": str(exc)}
+    if error:
+        return {"code": 1, "status": False, "message": error}
+
+    try:
+        payload = _build_pnl_payload(body, context_industry_id(dictionary, fs_ids))
+    except ValueError as exc:
+        return {"code": 1, "status": False, "message": str(exc)}
+    payload["industry_ids"] = fs_ids
+
+    res = await DatabaseHandler.execute_query(
+        "CALL public.get_client_profit_and_loss($1)",
+        params=[json.dumps(payload)],
+    )
+    if res.get("status") and isinstance(res.get("data"), dict):
+        return res["data"]
+    return {
+        "code": 1,
+        "status": False,
+        "message": res.get("message", "Unable to retrieve Profit and Loss report."),
+    }
+
+
+@router.post(
+    "/get-client-profit-and-loss-account-items",
+    tags=["Client Reporting"],
+    summary="Get Client Profit and Loss Account Drilldown Items",
+    description="Returns journal items contributing to an Income/Expense/COGS account in the Client Profit & Loss report.",
+)
+@log_api_activity("ProfitAndLoss", "GetClientProfitAndLossAccountItems")
+@login_required
+async def get_client_profit_and_loss_account_items(
+    request: Request,
+    body: GetClientProfitAndLossAccountItemsRequest = Body(...),
+    dictionary: dict = Depends(get_auth_dictionary),
+):
+    if not _has_client_reporting_access(dictionary):
+        return {"code": 1, "status": False, "message": "Access Denied."}
+
+    try:
+        fs_ids, error = await resolve_client_industry_ids(dictionary, body.industry_ids)
+    except ValueError as exc:
+        return {"code": 1, "status": False, "message": str(exc)}
+    if error:
+        return {"code": 1, "status": False, "message": error}
+
+    try:
+        payload = _build_pnl_drilldown_payload(body, context_industry_id(dictionary, fs_ids))
+    except ValueError as exc:
+        return {"code": 1, "status": False, "message": str(exc)}
+    payload["industry_ids"] = fs_ids
+
+    res = await DatabaseHandler.execute_query(
+        "CALL public.get_client_profit_and_loss_account_items($1)",
+        params=[json.dumps(payload)],
+    )
+    if res.get("status") and isinstance(res.get("data"), dict):
+        return res["data"]
+    return {
+        "code": 1,
+        "status": False,
+        "message": res.get("message", "Unable to retrieve account items."),
+    }
+
+
+@router.post(
+    "/print-client-profit-and-loss-report",
+    tags=["Client Reporting"],
+    summary="Print Client Profit and Loss PDF",
+    description="Generates a PDF version of the Client Profit and Loss report.",
+)
+@log_api_activity("ProfitAndLoss", "PrintClientProfitAndLossReport")
+@login_required
+async def print_client_profit_and_loss_report(
+    request: Request,
+    body: PrintClientProfitAndLossRequest = Body(default=PrintClientProfitAndLossRequest()),
+    dictionary: dict = Depends(get_auth_dictionary),
+):
+    if not _has_client_reporting_access(dictionary):
+        return JSONResponse(status_code=403, content={"code": 1, "status": False, "message": "Access Denied."})
+
+    try:
+        fs_ids, error = await resolve_client_industry_ids(dictionary, body.industry_ids)
+    except ValueError as exc:
+        return JSONResponse(status_code=400, content={"code": 1, "status": False, "message": str(exc)})
+    if error:
+        status_code = 403 if "access" in error.lower() else 400
+        return JSONResponse(status_code=status_code, content={"code": 1, "status": False, "message": error})
+
+    header_fs_id = context_industry_id(dictionary, fs_ids)
+    try:
+        payload = _build_pnl_payload(body, header_fs_id)
+    except ValueError as exc:
+        return JSONResponse(status_code=400, content={"code": 1, "status": False, "message": str(exc)})
+    payload["industry_ids"] = fs_ids
+
+    res = await DatabaseHandler.execute_query(
+        "CALL public.get_client_profit_and_loss($1)",
+        params=[json.dumps(payload)],
+    )
+    sp_data = res.get("data") if res.get("status") else None
+    if not isinstance(sp_data, dict) or sp_data.get("status") is False or sp_data.get("code") == 1:
+        msg = (sp_data or {}).get("message") if isinstance(sp_data, dict) else res.get("message")
+        return JSONResponse(status_code=400, content={"code": 1, "status": False, "message": msg or "Unable to retrieve Profit and Loss."})
+
+    report_data = sp_data.get("data") or {}
+    station_data: dict = {"name": "Industry"}
+    try:
+        fs_res = await DatabaseHandler.execute_query(
+            "SELECT id, name, street FROM industry WHERE id = $1 LIMIT 1;",
+            params=[header_fs_id],
+            result="one",
+        )
+        if fs_res.get("status") and isinstance(fs_res.get("data"), dict):
+            station_data = fs_res["data"]
+    except Exception:
+        error_logger.exception("Failed to load station metadata for Profit and Loss PDF")
+
+    from_s = str(report_data.get("from_date") or "").replace("-", "")
+    to_s = str(report_data.get("to_date") or "").replace("-", "")
+    filename = f"Client_Profit_And_Loss_{from_s}_{to_s}.pdf"
+
+    try:
+        pdf_bytes = await _render_pnl_pdf_bytes(
+            report_data,
+            station_data,
+            unfold_all=bool(body.unfold_all),
+            expanded_keys=body.expanded_keys,
+            panel_label="Client Accounting",
+        )
+        return Response(
+            content=pdf_bytes,
+            media_type="application/pdf",
+            headers={"Content-Disposition": f'inline; filename="{filename}"'},
+        )
+    except Exception as exc:
+        error_logger.exception("Failed to generate Client Profit and Loss PDF")
         return JSONResponse(status_code=500, content={"code": 1, "status": False, "message": str(exc)})

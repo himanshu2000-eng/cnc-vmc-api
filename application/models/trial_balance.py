@@ -14,19 +14,14 @@ Nothing here writes to the accounting tables.
 from __future__ import annotations
 
 from io import BytesIO
-
 from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Body, Depends, Request
-
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 
 from application.models.mobile_users import get_auth_dictionary, login_required
-
 from services import general_ledger_service as gl
-
 from services import trial_balance_service as tb
-
 from services.log_service import log_api_activity
 
 router = APIRouter()
@@ -44,11 +39,13 @@ _COLUMNS = (
     ("Closing Credit", "closing_credit", 15),
 )
 
+
 def _error(message: str, status_code: int = 422) -> JSONResponse:
     return JSONResponse(
         status_code=status_code,
         content={"code": 1, "status": False, "message": message},
     )
+
 
 def _guard(dictionary: Any) -> Optional[JSONResponse]:
     """Admin OR client reporting permission, enforced server-side."""
@@ -58,6 +55,7 @@ def _guard(dictionary: Any) -> Optional[JSONResponse]:
         return None
     return _error("Access Denied.", status_code=403)
 
+
 def _safe_filename(filters: Dict[str, Any], extension: str) -> str:
     stem = "trial-balance_{}_{}".format(
         filters.get("date_from") or "start",
@@ -65,6 +63,7 @@ def _safe_filename(filters: Dict[str, Any], extension: str) -> str:
     )
     safe = "".join(ch if ch.isalnum() or ch in "-_." else "-" for ch in stem)
     return f"{safe}.{extension}"
+
 
 def _html_escape(value: Any) -> str:
     text = "" if value is None else str(value)
@@ -74,6 +73,7 @@ def _html_escape(value: Any) -> str:
         .replace(">", "&gt;")
         .replace('"', "&quot;")
     )
+
 
 def _rows_html(payload: Dict[str, Any]) -> str:
     rows = payload.get("rows") or []
@@ -86,6 +86,7 @@ def _rows_html(payload: Dict[str, Any]) -> str:
         body.append(f"<tr><td>{index}</td>{''.join(cells)}</tr>")
     header = "".join(f"<th>{_html_escape(label)}</th>" for label, _k, _w in _COLUMNS)
     return f"<tr><th>#</th>{header}</tr>" + "".join(body)
+
 
 def _document_html(payload: Dict[str, Any]) -> str:
     summary = payload.get("summary") or {}
@@ -136,6 +137,7 @@ def _document_html(payload: Dict[str, Any]) -> str:
   </table>
 </body></html>"""
 
+
 @router.post(
     "/reports/trial-balance",
     tags=["Trial Balance"],
@@ -165,6 +167,7 @@ async def get_trial_balance(
         tb.gl.error_logger.exception("Trial Balance summary failed")
         return _error("Unable to build the trial balance.", status_code=500)
 
+
 @router.post(
     "/reports/trial-balance/transactions",
     tags=["Trial Balance"],
@@ -187,6 +190,7 @@ async def get_trial_balance_transactions(
     except Exception:
         tb.gl.error_logger.exception("Trial Balance transactions failed")
         return _error("Unable to load account transactions.", status_code=500)
+
 
 @router.post(
     "/reports/trial-balance/filter-options",
@@ -222,8 +226,10 @@ async def get_trial_balance_filter_options(
         tb.gl.error_logger.exception("Trial Balance filter options failed")
         return _error("Unable to load filter options.", status_code=500)
 
+
 async def _export_payload(dictionary: Any, body: Dict[str, Any]) -> Dict[str, Any]:
     return await tb.get_trial_balance(dictionary, body, fetch_all=True)
+
 
 @router.post(
     "/reports/trial-balance/export",
@@ -263,6 +269,7 @@ async def export_trial_balance(
         tb.gl.error_logger.exception("Trial Balance export failed")
         return _error("Unable to export the trial balance.", status_code=500)
 
+
 @router.post(
     "/reports/trial-balance/print",
     tags=["Trial Balance"],
@@ -287,6 +294,7 @@ async def print_trial_balance(
     except Exception:
         tb.gl.error_logger.exception("Trial Balance print failed")
         return _error("Unable to print the trial balance.", status_code=500)
+
 
 def _xlsx_bytes(payload: Dict[str, Any]) -> bytes:
     from openpyxl import Workbook
@@ -330,6 +338,7 @@ def _xlsx_bytes(payload: Dict[str, Any]) -> bytes:
     stream = BytesIO()
     workbook.save(stream)
     return stream.getvalue()
+
 
 def _pdf_bytes(payload: Dict[str, Any]) -> bytes:
     from weasyprint import HTML

@@ -88,6 +88,10 @@ class user_role(Base):
     client_view_configuration = Column(Boolean, default=False)
     client_manage_configuration = Column(Boolean, default=False)
 
+    # 6a. Branches Module
+    client_view_branches = Column(Boolean, default=False)
+    client_manage_branches = Column(Boolean, default=False)
+
     # 7. Operation Module
     client_manage_operation = Column(Boolean, default=False)
     client_view_fuel_prices = Column(Boolean, default=False)
@@ -145,8 +149,6 @@ class user_role(Base):
     client_manage_users = Column(Boolean, default=False)
     client_view_roles = Column(Boolean, default=False)
     client_manage_roles = Column(Boolean, default=False)
-    client_view_products = Column(Boolean, default=False)
-    client_manage_products = Column(Boolean, default=False)
     client_view_fuel_types = Column(Boolean, default=False)
     client_manage_fuel_types = Column(Boolean, default=False)
     client_view_shift_types = Column(Boolean, default=False)
@@ -189,8 +191,8 @@ class user_role(Base):
     client_manage_partner_ledger = Column(Boolean, default=False)
     client_manage_dssr_report = Column(Boolean, default=False)
     client_manage_sales_register = Column(Boolean, default=False)
- 
- 
+
+
 
 @router.post(
     '/create-user-role',
@@ -498,9 +500,9 @@ async def create_client_user_role(
             Creates new Client panel user role records with permissions configured in a single atomic transaction.
     """
     response = {'code': 0, 'status': True}
-    if not (dictionary['data'].get('is_super_user') 
-        or dictionary['data'].get('client_manage_roles')  
-        
+    if not (dictionary['data'].get('is_super_user')
+        or dictionary['data'].get('client_manage_roles')
+
         ):
         return {
             'code': 1,
@@ -575,11 +577,11 @@ async def get_client_user_role_list(
             Retrieves list of Client user roles for management and display.
     """
     response = {'code': 0, 'status': True}
-    
-    if not (dictionary['data'].get('is_super_user') 
-        or dictionary['data'].get('client_manage_roles')  
-        or dictionary['data'].get('client_view_roles')  
-        
+
+    if not (dictionary['data'].get('is_super_user')
+        or dictionary['data'].get('client_manage_roles')
+        or dictionary['data'].get('client_view_roles')
+
         ):
         return {
             'code': 1,
@@ -803,7 +805,7 @@ async def export_client_user_roles(
                                                 "key": "client_manage_layout",
                                                 "name": "Manage Layout",
                                                 "is_enabled": False,
-                                                "tooltip": "Allows creating and modifying industry layout diagrams."
+                                                "tooltip": "Allows creating and modifying fuel station layout diagrams."
                                             }
                                         ]
                                     }
@@ -837,10 +839,10 @@ async def get_client_user_role_form(
             Retrieves dynamic schema-driven form layout with modules, keys, names, tooltips, and enabled states for Client User Roles.
     """
     response = {'code': 0, 'status': True}
-    if not (dictionary['data'].get('is_super_user') 
-        or dictionary['data'].get('client_manage_roles')  
-        or dictionary['data'].get('client_view_roles')  
-        
+    if not (dictionary['data'].get('is_super_user')
+        or dictionary['data'].get('client_manage_roles')
+        or dictionary['data'].get('client_view_roles')
+
         ):
         return {
             'code': 1,
@@ -905,9 +907,9 @@ async def update_client_user_role(
             Updates permissions and attributes of existing Client user roles.
     """
     response = {'code': 0, 'status': True}
-    if not (dictionary['data'].get('is_super_user') 
-        or dictionary['data'].get('client_manage_roles')  
-        
+    if not (dictionary['data'].get('is_super_user')
+        or dictionary['data'].get('client_manage_roles')
+
         ):
         return {
             'code': 1,
@@ -953,9 +955,9 @@ async def delete_client_user_role(
             Deletes an existing Client user role.
     """
     response = {'code': 0, 'status': True}
-    if not (dictionary['data'].get('is_super_user') 
-        or dictionary['data'].get('client_manage_roles')  
-        
+    if not (dictionary['data'].get('is_super_user')
+        or dictionary['data'].get('client_manage_roles')
+
         ):
         return {
             'code': 1,
@@ -1248,7 +1250,7 @@ async def get_client_user_role_dropdown(
 )
 @log_api_activity("ClientUserRole", "GetIndustryRoleDropdown")
 @login_required
-async def get_client_user_role_dropdown(
+async def get_industry_role_dropdown(
     request: Request,
     dictionary: dict = Depends(get_auth_dictionary)
 ):
@@ -1400,7 +1402,7 @@ async def get_client_user_role_form_template(
     response = {'code': 0, 'status': True}
     if not (dictionary['data'].get('is_super_user') or dictionary['data'].get('admin_manage_subscription')):
         return {'code': 1, 'message': 'Access Denied.', 'status': False}
-        
+
     target_id = rec_id
     if not target_id and request.state.payload:
         target_id = request.state.payload.get('rec_id') or request.state.payload.get('id')

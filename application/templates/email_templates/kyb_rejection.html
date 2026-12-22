@@ -1,0 +1,14 @@
+{% extends "email_templates/base_email.html" %}
+
+{% block content %}
+    <br>
+    <strong>Dear {{ name }},</strong>
+    <p>We regret to inform you that your KYB (Know Your Business) verification process has been rejected.</p>
+    <p><strong>Reason for rejection:</strong> {{ reason }}</p>
+    <p>We kindly request you to review the submitted business details and provide the correct information or documentation to complete the KYB process.</p>
+    <p>You can update your business details by logging into your account and visiting your Business Profile page. If you need assistance or have any questions, our support team is here to help.</p>
+    <p>We appreciate your cooperation and look forward to assisting you in completing the verification successfully.</p><br>
+
+    <strong>Best regards,</strong><br>
+    <strong>{{ company_name }} Team</strong><br>
+{% endblock %}

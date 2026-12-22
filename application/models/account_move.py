@@ -1,55 +1,29 @@
 from fastapi import APIRouter, Body, Request, Depends, Query, Response
-
 from fastapi.responses import JSONResponse
-
 from typing import Optional, List
-
 import json
-
 import logging
-
 import asyncio
-
 import base64
-
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
-
 from datetime import datetime, timezone
-
 from html import escape as html_escape
-
 from io import BytesIO
-
 import os
-
 import re
-
 import shutil
-
 import tempfile
-
 from PIL import Image, ImageDraw
-
 from xhtml2pdf import pisa
-
 from reportlab.pdfbase import pdfmetrics
-
 from reportlab.pdfbase.ttfonts import TTFont
-
-from sqlalchemy import Column, Date, ForeignKey, Integer, String, Boolean, DateTime, Numeric, Text, Index, text
-
+from sqlalchemy import Column, Date, ForeignKey, Integer, String, Boolean, DateTime, Numeric, Text, Index
 from application import Base
-
 from services.log_service import log_api_activity
-
 from services.db_service import DatabaseHandler
-
 from services.redis_cache_managment import cache, CACHE_DEFAULT_TIMEOUT
-
 from config import ProjectConfig, filestore_url
-
 from application.models.mobile_users import admin_login_required, login_required, get_auth_dictionary, apply_pagination_filter
-
 from application.schemas.request.account_move import (
     CreateAccountMoveRequest,
     UpdateAccountMoveRequest,
@@ -87,16 +61,15 @@ from application.schemas.request.account_move import (
     PrintAdminPartnerLedgerReportRequest,
     PartnerLedgerTransactionPreviewRequest,
 )
-
 from application.schemas.request.invoice_bill_settlement import (
     InvoiceBillSettlementRequest,
     UnreconcileNetOffRequest,
     InvoiceBillSettlementOptionsRequest,
 )
-
 error_logger = logging.getLogger("uvicorn.error")
 
 router = APIRouter()
+
 
 @router.post(
     '/get-admin-invoice-bill-settlement-options',
@@ -122,6 +95,7 @@ async def get_admin_invoice_bill_settlement_options(
     if not res.get('status') or not isinstance(res.get('data'), dict):
         return {'code': 1, 'status': False, 'message': res.get('message', 'Unable to retrieve settlement options.')}
     return res['data']
+
 
 @router.post(
     '/settle-admin-invoice-bill',
@@ -160,6 +134,102 @@ async def settle_admin_invoice_bill(
             pass
     return data
 
+
+@router.post('/get-client-invoice-bill-settlement-options', tags=['Client Settlements'])
+@log_api_activity('Settlements', 'GetInvoiceBillSettlementOptions')
+@login_required
+async def get_invoice_bill_settlement_options(
+    request: Request,
+    body: InvoiceBillSettlementOptionsRequest,
+    dictionary: dict = Depends(get_auth_dictionary),
+):
+    user = dictionary.get('data') or {}
+    if not (user.get('is_super_user') or user.get('client_manage_invoices') or user.get('client_manage_bills')):
+        return {'code': 1, 'status': False, 'message': 'Access Denied.'}
+    station_id = user.get('industry_id')
+    if not station_id:
+        return {'code': 1, 'status': False, 'message': 'Authenticated Industry context is required.'}
+    res = await DatabaseHandler.execute_query(
+        'CALL public.get_invoice_bill_settlement_options($1)',
+        [json.dumps({'move_id': body.move_id, 'industry_id': station_id})],
+    )
+    if not res.get('status') or not isinstance(res.get('data'), dict):
+        return {'code': 1, 'status': False, 'message': res.get('message', 'Unable to retrieve settlement options.')}
+    return res['data']
+
+
+@router.post('/settle-client-invoice-bill', tags=['Client Settlements'])
+@log_api_activity('Settlements', 'SettleInvoiceWithBill')
+@login_required
+async def settle_client_invoice_bill(
+    request: Request,
+    body: InvoiceBillSettlementRequest,
+    dictionary: dict = Depends(get_auth_dictionary),
+):
+    user = dictionary.get('data') or {}
+    if not (user.get('is_super_user') or user.get('client_manage_invoices') or user.get('client_manage_bills')):
+            return {'code': 1, 'status': False, 'message': 'Access Denied.'}
+    station_id = user.get('industry_id')
+    if not station_id:
+        return {'code': 1, 'status': False, 'message': 'Authenticated Industry context is required.'}
+    res = await DatabaseHandler.execute_query(
+        'CALL public.settle_invoice_bill_netoff($1)',
+        [json.dumps({
+            'invoice_id': body.invoice_id,
+            'bill_id': body.bill_id,
+            'amount': str(body.amount),
+            'industry_id': station_id,
+            'filler_id': user.get('user_id') or user.get('id'),
+        })],
+    )
+    data = res.get('data')
+    if not res.get('status') or not isinstance(data, dict):
+        return {'code': 1, 'status': False, 'message': res.get('message', 'Invoice and Bill settlement failed.')}
+    if data.get('status'):
+        try:
+            keys = await cache.keys(f'*account_*fs_{station_id}*')
+            if keys:
+                await cache.delete(*keys)
+        except Exception:
+            pass
+    return data
+
+
+@router.post('/unreconcile-client-net-off', tags=['Client Settlements'])
+@log_api_activity('Settlements', 'UnreconcileClientNetOff')
+@login_required
+async def unreconcile_client_net_off(
+    request: Request,
+    body: UnreconcileNetOffRequest,
+    dictionary: dict = Depends(get_auth_dictionary),
+):
+    user = dictionary.get('data') or {}
+    if not (user.get('is_super_user') or user.get('client_manage_invoices') or user.get('client_manage_bills')):
+        return {'code': 1, 'status': False, 'message': 'Access Denied.'}
+
+    station_id = user.get('industry_id')
+    if not station_id:
+        return {'code': 1, 'status': False, 'message': 'Authenticated Industry context is required.'}
+
+    payload = body.model_dump(mode='json')
+    payload['industry_id'] = station_id
+    res = await DatabaseHandler.execute_query(
+        'CALL public.unreconcile_client_net_off($1)',
+        [json.dumps(payload)],
+    )
+    data = res.get('data')
+    if not res.get('status') or not isinstance(data, dict):
+        return {'code': 1, 'status': False, 'message': 'Netting-off settlement could not be unreconciled.'}
+    if data.get('status'):
+        try:
+            keys = await cache.keys(f'*account_*fs_{station_id}*')
+            if keys:
+                await cache.delete(*keys)
+        except Exception:
+            pass
+    return data
+
+
 @router.post('/unreconcile-admin-net-off', tags=['Admin Settlements'])
 @log_api_activity('Settlements', 'UnreconcileAdminNetOff')
 @admin_login_required
@@ -192,10 +262,12 @@ async def unreconcile_admin_net_off(
             pass
     return data
 
+
 def _estimate_document_title_width(title: str, font_size_px: float = 24) -> float:
     """Conservatively estimate rendered title width for the existing SVG curve."""
     width_points = pdfmetrics.stringWidth(str(title or ""), "Helvetica", font_size_px * 0.75)
     return width_points * (96 / 72) + 48
+
 
 class account_move(Base):
     __tablename__ = 'account_move'
@@ -211,6 +283,7 @@ class account_move(Base):
     product_payment_history_id = Column(Integer, nullable=True)
     vehicle_id = Column(Integer, nullable=True, index=True)
     industry_id = Column(Integer, ForeignKey("industry.id"), nullable=True)
+    branch_id = Column(Integer, ForeignKey("industry_branch.id"), nullable=True)
     browser_id = Column(Integer, nullable=True)
     browser_day_id = Column(Integer, nullable=True)
     browser_payment_history_id = Column(Integer, nullable=True, index=True)
@@ -222,8 +295,8 @@ class account_move(Base):
     split_id = Column(Integer, ForeignKey("account_move_split.id"), nullable=True)
     is_invoice_split = Column(Boolean, nullable=True, default=False)
     split_sequence = Column(Integer, nullable=True)
-    statement_id = Column(Integer, nullable=True)
-    tax_statement_id = Column(Integer, nullable=True)
+    statement_id = Column(Integer, ForeignKey("vat_statement.id"), nullable=True)
+    tax_statement_id = Column(Integer, ForeignKey("tax_statement.id"), nullable=True)
     ref = Column(String, nullable=True)
     narration = Column(Text, nullable=True)
     reversed_entry_id = Column(Integer, ForeignKey("account_move.id"), nullable=True)
@@ -232,7 +305,10 @@ class account_move(Base):
     payment_term_id = Column(Integer, ForeignKey("account_payment_term.id"), nullable=True)
     due_date = Column(Date, nullable=True)
 
+
 AccountMove = account_move
+
+
 
 @router.post(
     '/create-account-move',
@@ -298,6 +374,7 @@ async def create_account_move(
             'message': res.get('message', 'Operation failed.')
         })
     return response
+
 
 @router.post(
     '/get-account-move-list',
@@ -430,6 +507,7 @@ async def get_account_move_list(
 
     return response
 
+
 @router.post(
     '/get-aged-receivable-report',
     tags=["Invoices"],
@@ -453,6 +531,7 @@ async def get_aged_receivable_report(
     if res.get('status') and isinstance(res.get('data'), dict):
         return res['data']
     return {'code': 1, 'status': False, 'message': res.get('message', 'Internal Server Error')}
+
 
 @router.post(
     '/get-account-move-dropdown-list',
@@ -534,6 +613,7 @@ async def get_account_move_dropdown_list(
 
     return response
 
+
 def _normalize_account_move_form_journal_entry_ids(procedure_response: dict) -> dict:
     """Keep linked journal-entry IDs numeric in account-move form API responses."""
     move_data = procedure_response.get('data')
@@ -553,6 +633,7 @@ def _normalize_account_move_form_journal_entry_ids(procedure_response: dict) -> 
                 linked_move['journal_entry_id'] = None
 
     return procedure_response
+
 
 @router.get(
     '/get-account-move-form/{rec_id}',
@@ -617,6 +698,7 @@ async def get_account_move_form(
         response.update({'code': 1, 'status': False, 'message': 'Record not found.'})
     return response
 
+
 @router.get(
     '/get-account-move-status-dropdown',
     tags=["Invoices"],
@@ -659,6 +741,7 @@ async def get_account_move_status_dropdown_list(
             pass
 
     return response
+
 
 @router.post(
     '/update-account-move',
@@ -723,6 +806,7 @@ async def update_account_move(
             'message': res.get('message', 'Operation failed.')
         })
     return response
+
 
 @router.post(
     '/confirm-account-move',
@@ -791,6 +875,7 @@ async def confirm_account_move(
         })
     return response
 
+
 @router.post(
     '/reset-account-move-to-draft',
     tags=["Invoices"],
@@ -858,6 +943,7 @@ async def reset_account_move_to_draft(
         })
     return response
 
+
 @router.get(
     '/delete-account-move/{rec_id}',
     tags=["Invoices"],
@@ -919,6 +1005,682 @@ async def delete_account_move(
         })
     return response
 
+
+# ==========================================================
+# CLIENT PANEL ACCOUNT MOVE APIs (@login_required)
+# ==========================================================
+
+@router.post(
+    '/create-client-account-move',
+    tags=["Client Invoices"],
+    summary="Create Client Invoice (Account Move)",
+    description="Endpoint for creating a new invoice record with lines for client users.",
+    responses={
+        200: {
+            "description": "Successful Response",
+            "content": {
+                "application/json": {
+                    "examples": {
+                        "success": {
+                            "summary": "Invoice Created Successfully",
+                            "value": {
+                                "code": 0,
+                                "status": True,
+                                "message": "Invoice created successfully.",
+                                "data": {"id": 1}
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+)
+@router.post(
+    '/create-client-vendor-bill',
+    tags=["Client Vendor Bills"],
+    include_in_schema=False
+)
+@router.post(
+    '/create-client-bill',
+    tags=["Client Vendor Bills"],
+    include_in_schema=False
+)
+@log_api_activity("Invoices", "CreateClientAccountMove")
+@login_required
+async def create_client_account_move(
+    request: Request,
+    body: CreateAccountMoveRequest = Body(default={}),
+    dictionary: dict = Depends(get_auth_dictionary)
+):
+    response = {'code': 0, 'status': True}
+
+    data = dict(request.state.payload or {})
+    is_super_user = bool(dictionary['data'].get('is_super_user'))
+    # data['accounting_origin'] = 'admin' if is_super_user else 'client'
+    data['accounting_origin'] = 'client'
+    if request.url.path.endswith('/create-client-vendor-bill') or request.url.path.endswith('/create-client-bill'):
+        if 'type' not in data:
+            data['type'] = 'Bill'
+
+    if not is_super_user:
+        move_type = str(data.get('type') or data.get('type_id') or '').strip().lower()
+        invoice_type = str(data.get('invoice_type') or '').strip().lower()
+        is_bill = (
+            move_type in ('bill', 'vendor_bill', 'in_invoice', '2')
+            or request.url.path.endswith('/create-client-vendor-bill')
+            or request.url.path.endswith('/create-client-bill')
+        )
+
+        if is_bill:
+            has_perm = bool(
+                dictionary['data'].get('client_manage_bills')
+                or dictionary['data'].get('client_create_bill')
+            )
+        elif invoice_type == 'browser_sale' or data.get('browser_id') or data.get('browser_day_id'):
+            has_perm = bool(
+                dictionary['data'].get('client_manage_browsers')
+                or dictionary['data'].get('client_manage_invoices')
+            )
+        elif invoice_type in ('non_revenue', 'self_use', 'internal'):
+            has_perm = bool(
+                dictionary['data'].get('client_create_non_revenue_invoice')
+                or dictionary['data'].get('client_manage_non_revenue_fueling')
+                or dictionary['data'].get('client_manage_self_use_transaction')
+                or dictionary['data'].get('client_manage_invoices')
+            )
+        elif invoice_type == 'debit' or (data.get('shift_id') and not invoice_type):
+            has_perm = bool(
+                dictionary['data'].get('client_manage_debit_invoice')
+                or dictionary['data'].get('client_create_debit_invoice')
+                or dictionary['data'].get('client_manage_invoices')
+                or dictionary['data'].get('client_create_invoice')
+            )
+        else:
+            has_perm = bool(
+                dictionary['data'].get('client_manage_invoices')
+                or dictionary['data'].get('client_create_invoice')
+            )
+
+        if not has_perm:
+            return {
+                'code': 0,
+                'message': 'Access Denied.',
+                'status': True
+            }
+
+    fs_id = dictionary['data'].get('industry_id')
+    if fs_id:
+        data['industry_id'] = fs_id
+
+    user_id = dictionary['data'].get('user_id') or dictionary['data'].get('id')
+    is_super_user = bool(dictionary['data'].get('is_super_user'))
+    data['acting_user_id'] = user_id
+    data['is_super_user'] = is_super_user
+    data['must_be_shift_member'] = bool(dictionary['data'].get('client_debit_invoice_must_be_shift_member')) and not is_super_user
+    if user_id and not data.get('filler_id'):
+        data['filler_id'] = user_id
+
+    if data.get('register_payment'):
+        payment_dict = dict(data.get('payment') or {})
+        if 'payment_type_id' in data and 'payment_type_id' not in payment_dict:
+            payment_dict['payment_type_id'] = data['payment_type_id']
+        if 'payment_date' in data and 'payment_date' not in payment_dict:
+            payment_dict['payment_date'] = data['payment_date']
+        if 'payment_amount' in data and 'amount' not in payment_dict:
+            payment_dict['amount'] = data['payment_amount']
+        elif 'amount' in data and 'amount' not in payment_dict:
+            payment_dict['amount'] = data['amount']
+        data['payment'] = payment_dict
+
+    res = await DatabaseHandler.execute_query("CALL public.create_client_account_move($1)", params=[json.dumps(data or {})])
+    if res.get('status') and res.get('data'):
+        if isinstance(res.get('data'), dict):
+            response.update(res['data'])
+            try:
+                if fs_id:
+                    move_keys = await cache.keys(f"*account_move_*fs_{fs_id}*")
+                    payment_keys = await cache.keys(f"*account_payment_*fs_{fs_id}*")
+                    user_due_keys = await cache.keys(f"*customer_*fs_{fs_id}*")
+                    all_keys = list(set((move_keys or []) + (payment_keys or []) + (user_due_keys or [])))
+                    if all_keys:
+                        await cache.delete(*all_keys)
+                else:
+                    move_keys = await cache.keys("industry_account_move_*")
+                    payment_keys = await cache.keys("industry_account_payment_*")
+                    user_due_keys = await cache.keys("industry_client_*")
+                    all_keys = list(set((move_keys or []) + (payment_keys or []) + (user_due_keys or [])))
+                    if all_keys:
+                        await cache.delete(*all_keys)
+            except Exception:
+                pass
+    else:
+        response.update({
+            'code': 1,
+            'status': False,
+            'message': res.get('message', 'Operation failed.')
+        })
+    return response
+
+
+@router.post(
+    '/create-fuel-shift-payment-invoice',
+    tags=["Client Invoices"],
+    summary="Create Fuel Shift Payment Invoice",
+    description="Creates an invoice directly from shift_id and payment_type_id by preparing complete payload on the backend.",
+    responses={
+        200: {
+            "description": "Successful Response",
+            "content": {
+                "application/json": {
+                    "examples": {
+                        "success": {
+                            "summary": "Fuel Shift Payment Invoice Created",
+                            "value": {
+                                "code": 0,
+                                "status": True,
+                                "message": "Fuel shift payment invoice created successfully.",
+                                "data": {
+                                    "invoice_id": 1,
+                                    "payment_type_id": 1,
+                                    "payment_type_name": "Cash",
+                                    "is_cash": True,
+                                    "payment_collection_amount": 1000.0,
+                                    "is_invoice_split": True,
+                                    "invoice_payload": {}
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+)
+@log_api_activity("Invoices", "CreateFuelShiftPaymentInvoice")
+@login_required
+async def create_fuel_shift_payment_invoice(
+    request: Request,
+    body: CreateFuelShiftPaymentInvoiceRequest = Body(...),
+    dictionary: dict = Depends(get_auth_dictionary)
+):
+    response = {'code': 0, 'status': True}
+
+    if not (
+        dictionary['data'].get('is_super_user') or
+        dictionary['data'].get('client_manage_invoices') or
+        dictionary['data'].get('client_create_invoice')
+    ):
+        return {
+            'code': 1,
+            'status': False,
+            'message': 'Access Denied.'
+        }
+
+    data = dict(request.state.payload or {})
+    # data['accounting_origin'] = 'admin' if dictionary['data'].get('is_super_user') else 'client'
+    data['accounting_origin'] = 'client'
+    fs_id = dictionary['data'].get('industry_id')
+    if fs_id:
+        data['industry_id'] = fs_id
+
+    res = await DatabaseHandler.execute_query("CALL public.create_fuel_shift_payment_invoice($1)", params=[json.dumps(data or {})])
+    if res.get('status') and res.get('data'):
+        if isinstance(res.get('data'), dict):
+            response.update(res['data'])
+            try:
+                if fs_id:
+                    move_keys = await cache.keys(f"*account_move_*fs_{fs_id}*")
+                    if move_keys:
+                        await cache.delete(*move_keys)
+                else:
+                    move_keys = await cache.keys("industry_account_move_*")
+                    if move_keys:
+                        await cache.delete(*move_keys)
+            except Exception:
+                pass
+    else:
+        response.update({
+            'code': 1,
+            'status': False,
+            'message': res.get('message', 'Operation failed.')
+        })
+    return response
+
+
+@router.post(
+    '/create-product-shift-payment-invoice',
+    tags=["Client Invoices"],
+    summary="Create Product Shift Payment Invoice",
+    description="Creates an invoice directly from product shift_id and payment_type_id by preparing complete payload on the backend.",
+    responses={
+        200: {
+            "description": "Successful Response",
+            "content": {
+                "application/json": {
+                    "examples": {
+                        "success": {
+                            "summary": "Product Shift Payment Invoice Created",
+                            "value": {
+                                "code": 0,
+                                "status": True,
+                                "message": "Product shift payment invoice created successfully.",
+                                "data": {
+                                    "invoice_id": 1,
+                                    "payment_type_id": 1,
+                                    "payment_type_name": "Cash",
+                                    "is_cash": True,
+                                    "payment_collection_amount": 1000.0,
+                                    "is_invoice_split": True
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+)
+@log_api_activity("Invoices", "CreateProductShiftPaymentInvoice")
+@login_required
+async def create_product_shift_payment_invoice(
+    request: Request,
+    body: CreateFuelShiftPaymentInvoiceRequest = Body(...),
+    dictionary: dict = Depends(get_auth_dictionary)
+):
+    response = {'code': 0, 'status': True}
+
+    if not (
+        dictionary['data'].get('is_super_user') or
+        dictionary['data'].get('client_manage_invoices') or
+        dictionary['data'].get('client_create_invoice')
+    ):
+        return {
+            'code': 1,
+            'status': False,
+            'message': 'Access Denied.'
+        }
+
+    data = dict(request.state.payload or {})
+    # data['accounting_origin'] = 'admin' if dictionary['data'].get('is_super_user') else 'client'
+    data['accounting_origin'] = 'client'
+    fs_id = dictionary['data'].get('industry_id')
+    if fs_id:
+        data['industry_id'] = fs_id
+
+    res = await DatabaseHandler.execute_query("CALL public.create_product_shift_payment_invoice($1)", params=[json.dumps(data or {})])
+    if res.get('status') and res.get('data'):
+        if isinstance(res.get('data'), dict):
+            response.update(res['data'])
+            try:
+                if fs_id:
+                    move_keys = await cache.keys(f"*account_move_*fs_{fs_id}*")
+                    if move_keys:
+                        await cache.delete(*move_keys)
+                else:
+                    move_keys = await cache.keys("industry_account_move_*")
+                    if move_keys:
+                        await cache.delete(*move_keys)
+            except Exception:
+                pass
+    else:
+        response.update({
+            'code': 1,
+            'status': False,
+            'message': res.get('message', 'Operation failed.')
+        })
+    return response
+
+
+@router.post(
+    '/create-browser-public-payment-invoice',
+    tags=["Client Invoices"],
+    summary="Create Browser Public Sales Payment Invoice",
+    description="Creates a confirmed and paid invoice directly from a completed browser trip and payment_type_id for public sales.",
+    responses={
+        200: {
+            "description": "Successful Response",
+            "content": {
+                "application/json": {
+                    "examples": {
+                        "success": {
+                            "summary": "Browser Public Payment Invoice Created",
+                            "value": {
+                                "code": 0,
+                                "status": True,
+                                "message": "Browser public payment invoice created and payment registered successfully.",
+                                "data": {
+                                    "invoice_id": 1,
+                                    "invoice_name": "INV/2026/1-1",
+                                    "split_id": 1,
+                                    "payment_id": 10,
+                                    "payment_type_id": 1,
+                                    "payment_type_name": "Cash",
+                                    "payment_collection_amount": 1000.0,
+                                    "is_invoice_split": True
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+)
+@log_api_activity("Invoices", "CreateBrowserPublicPaymentInvoice")
+@login_required
+async def create_browser_public_payment_invoice(
+    request: Request,
+    body: CreateBrowserPublicPaymentInvoiceRequest = Body(...),
+    dictionary: dict = Depends(get_auth_dictionary)
+):
+    response = {'code': 0, 'status': True}
+
+    if not (
+        dictionary['data'].get('is_super_user') or
+        dictionary['data'].get('client_manage_browsers') or
+        dictionary['data'].get('client_manage_invoices') or
+        dictionary['data'].get('client_create_invoice')
+    ):
+        return {
+            'code': 1,
+            'status': False,
+            'message': 'Access Denied.'
+        }
+
+    data = dict(request.state.payload or {})
+    data['accounting_origin'] = 'client'
+    fs_id = dictionary['data'].get('industry_id')
+    if fs_id:
+        data['industry_id'] = fs_id
+
+    res = await DatabaseHandler.execute_query("CALL public.create_browser_public_payment_invoice($1)", params=[json.dumps(data or {})])
+    if res.get('status') and res.get('data'):
+        if isinstance(res.get('data'), dict):
+            response.update(res['data'])
+            try:
+                patterns = (
+                    [
+                        f"*account_move_*fs_{fs_id}*",
+                        f"*account_payment_*fs_{fs_id}*",
+                        f"industry_browser*_fs_{fs_id}*",
+                        "industry_browser*_all_records",
+                    ]
+                    if fs_id
+                    else ["industry_account_move_*", "industry_account_payment_*", "industry_browser*"]
+                )
+                for pattern in patterns:
+                    keys = await cache.keys(pattern)
+                    if keys:
+                        await cache.delete(*keys)
+            except Exception:
+                pass
+    else:
+        response.update({
+            'code': 1,
+            'status': False,
+            'message': res.get('message', 'Operation failed.')
+        })
+    return response
+
+
+@router.post(
+    '/get-client-account-move-list',
+    tags=["Client Invoices"],
+    summary="Get Client Invoice List",
+    description="Endpoint for retrieving a paginated list of invoices (account moves) for client users.",
+    responses={
+        200: {
+            "description": "Successful Response",
+            "content": {
+                "application/json": {
+                    "examples": {
+                        "success": {
+                            "summary": "Invoice List Retrieved",
+                            "value": {
+                                "code": 0,
+                                "status": True,
+                                "total_records": 1,
+                                "total_pages": 1,
+                                "page_size": 10,
+                                "data": [
+                                    {
+                                        "id": 1,
+                                        "name": "INV/2026/00001",
+                                        "subscription_id": 1,
+                                        "subscription_name": "Monthly Fuel Plan",
+                                        "move_date": "2026-08-14",
+                                        "state": "draft",
+                                        "amount_untaxed": 100.0,
+                                        "amount_tax": 15.0,
+                                        "amount_total": 115.0,
+                                        "amount_residual": 115.0,
+                                        "amount_due": 115.0,
+                                        "payment_status": "Not Paid",
+                                        "lines": []
+                                    }
+                                ]
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+)
+@router.post(
+    '/get-client-vendor-bill-list',
+    tags=["Client Vendor Bills"],
+    include_in_schema=False
+)
+@router.get(
+    '/get-client-vendor-bill-list',
+    tags=["Client Vendor Bills"],
+    include_in_schema=False
+)
+@log_api_activity("Invoices", "GetClientAccountMoveList")
+@login_required
+async def get_client_account_move_list(
+    request: Request,
+    body: GetAccountMoveListRequest = Body(default={}),
+    dictionary: dict = Depends(get_auth_dictionary)
+):
+    response = {'code': 0, 'status': True}
+
+    page = body.page or 1
+    limit = body.limit or 80
+    redis_cache_records_limit = ProjectConfig.get("redis_cache_records_limit", 0)
+
+    request_body = dict(request.state.payload or {})
+    if hasattr(body, 'model_dump'):
+        for k, v in body.model_dump(exclude_unset=True).items():
+            if v is not None and k not in request_body:
+                request_body[k] = v
+
+    is_bill_request = (
+        request.url.path.endswith('/get-client-vendor-bill-list')
+        or str(request_body.get('type') or '').strip().lower() in ('bill', 'vendor_bill', 'in_invoice')
+    )
+
+    is_super = bool(dictionary['data'].get('is_super_user'))
+
+    if is_bill_request:
+        is_master_or_all = bool(
+            is_super
+            or dictionary['data'].get('client_manage_bills')
+            or dictionary['data'].get('client_view_all_bills')
+        )
+        can_view_own = bool(
+            dictionary['data'].get('client_create_bill')
+            or dictionary['data'].get('client_view_own_bills')
+        )
+    else:
+        is_master_or_all = bool(
+            is_super
+            or dictionary['data'].get('client_manage_invoices')
+            or dictionary['data'].get('client_view_all_invoices')
+            or dictionary['data'].get('client_manage_bills')
+            or dictionary['data'].get('client_view_all_bills')
+            or dictionary['data'].get('client_manage_debit_invoice')
+            or dictionary['data'].get('client_view_all_debit_invoice')
+        )
+        can_view_own = bool(
+            dictionary['data'].get('client_create_invoice')
+            or dictionary['data'].get('client_view_own_invoices')
+            or dictionary['data'].get('client_create_bill')
+            or dictionary['data'].get('client_view_own_bills')
+            or dictionary['data'].get('client_create_debit_invoice')
+            or dictionary['data'].get('client_view_own_debit_invoice')
+        )
+
+    is_browser_scoped_list = bool(
+        not is_bill_request
+        and (
+            body.browser_id
+            or body.browser_day_id
+            or request_body.get('browser_id')
+            or request_body.get('browser_day_id')
+            or str(request_body.get('invoice_type') or '').strip().lower() == 'browser_sale'
+        )
+    )
+    has_browser_list_perm = is_browser_scoped_list and bool(
+        dictionary['data'].get('client_manage_browsers')
+        or dictionary['data'].get('client_view_browsers')
+        or dictionary['data'].get('client_manage_browser_sale')
+        or dictionary['data'].get('client_view_browser_sale')
+    )
+
+    if not (is_master_or_all or can_view_own or has_browser_list_perm):
+        return {
+            'code': 1,
+            'message': 'Access Denied.',
+            'status': False
+        }
+
+    if not is_master_or_all and can_view_own and not has_browser_list_perm:
+        user_id = dictionary['data'].get('user_id') or dictionary['data'].get('id')
+        if user_id:
+            request_body['filler_id'] = user_id
+
+    fs_id = dictionary['data'].get('industry_id')
+    if fs_id:
+        request_body['industry_id'] = fs_id
+
+    is_filtered = bool(
+        body.id or body.type or body.type_id or body.search_word or body.subscription_id or
+        body.industry_id or body.mobile_user_id or body.shift_id or body.browser_id or
+        body.browser_day_id or body.daily_operation_id or body.filler_id or body.invoice_type or
+        getattr(body, 'status_ids', None) or getattr(body, 'payment_status', None) or
+        str(request_body.get('due_filter') or 'All').strip().lower() != 'all' or
+        getattr(body, 'date', None) or getattr(body, 'from_date', None) or getattr(body, 'to_date', None) or
+        request_body.get('invoice_type') or request_body.get('type') or request_body.get('is_split') or request_body.get('is_invoice_split')
+    )
+
+    use_cache = (
+        redis_cache_records_limit > 0 and
+        page * limit <= redis_cache_records_limit and
+        not is_filtered
+    )
+
+    filler_id = request_body.get('filler_id')
+    cache_key = (
+        f"industry_client_account_move_list_fs_{fs_id}_filler_{filler_id}_default"
+        if (use_cache and fs_id and filler_id)
+        else (f"industry_client_account_move_list_fs_{fs_id}_default" if (use_cache and fs_id) else ("industry_account_move_list_default_all_records" if use_cache else None))
+    )
+
+    if use_cache and cache_key:
+        try:
+            cached_data = await cache.get(cache_key)
+            if cached_data:
+                result = apply_pagination_filter(json.loads(cached_data), page, limit)
+                if isinstance(result, dict):
+                    response.update(result)
+                return response
+        except Exception:
+            pass
+
+        request_body.update({
+            'page': 1,
+            'limit': redis_cache_records_limit
+        })
+
+    res_db = await DatabaseHandler.execute_query("CALL public.get_account_move_list($1)", params=[json.dumps(request_body or {})])
+    if res_db['status']:
+        res_data = res_db.get('data')
+    else:
+        response.update({'code': 1, 'message': 'Internal Server Error', 'status': False})
+        return response
+
+    if use_cache:
+        cached_data = {
+            'data': res_data.get('data', []) if isinstance(res_data, dict) else [],
+            'total_records': res_data.get('total_records', 0) if isinstance(res_data, dict) else 0
+        }
+        if cache_key:
+            try:
+                await cache.set(cache_key, json.dumps(cached_data), ex=CACHE_DEFAULT_TIMEOUT)
+            except Exception:
+                pass
+        result = apply_pagination_filter(cached_data, page, limit)
+        if isinstance(result, dict):
+            response.update(result)
+    else:
+        if isinstance(res_data, dict):
+            response.update(res_data)
+        elif isinstance(res_data, list):
+            response['data'] = res_data
+
+    return response
+
+
+@router.post(
+    '/get-client-aged-receivable-report',
+    tags=["Client Invoices"],
+    summary="Get Client Aged Receivable Report",
+    description="Returns customer-wise outstanding balances for the authenticated fuel station.")
+@log_api_activity("Invoices", "GetClientAgedReceivableReport")
+@login_required
+async def get_client_aged_receivable_report(
+    request: Request,
+    body: GetAgedReceivableReportRequest = Body(default={}),
+    dictionary: dict = Depends(get_auth_dictionary)
+):
+    auth = dictionary['data']
+    is_super = bool(auth.get('is_super_user'))
+    can_view_all = bool(
+        is_super or auth.get('client_manage_invoices') or auth.get('client_view_all_invoices')
+        or auth.get('client_manage_debit_invoice') or auth.get('client_view_all_debit_invoice')
+    )
+    can_view_own = bool(
+        auth.get('client_create_invoice') or auth.get('client_view_own_invoices')
+        or auth.get('client_create_debit_invoice') or auth.get('client_view_own_debit_invoice')
+    )
+    if not (can_view_all or can_view_own):
+        return {'code': 1, 'message': 'Access Denied.', 'status': False}
+
+    industry_id = auth.get('industry_id')
+    if not industry_id:
+        return {'code': 1, 'message': 'Fuel station is not available for the authenticated user.', 'status': False}
+
+    data = dict(request.state.payload or {})
+    data.update({k: v for k, v in body.model_dump(exclude_unset=True).items() if v is not None})
+    # Never accept a station scope supplied by the client request.
+    data['industry_id'] = industry_id
+    if not can_view_all:
+        user_id = auth.get('user_id') or auth.get('id')
+        if not user_id:
+            return {'code': 1, 'message': 'Access Denied.', 'status': False}
+        data['filler_id'] = user_id
+
+    res = await DatabaseHandler.execute_query(
+        "CALL public.get_aged_receivable_report($1)", params=[json.dumps(data)]
+    )
+    if res.get('status') and isinstance(res.get('data'), dict):
+        return res['data']
+    return {'code': 1, 'status': False, 'message': res.get('message', 'Internal Server Error')}
+
+
 @router.post(
     '/get-account-journal-entry-list',
     tags=["Journal Entries"],
@@ -957,6 +1719,7 @@ async def get_admin_journal_entry_list(
         response.update({'total_records': 0, 'total_pages': 0, 'page_size': body.limit or 80, 'data': []})
     return response
 
+
 @router.post(
     '/get-admin-journal-entry-reconciliation-list',
     tags=["Journal Entries"],
@@ -989,6 +1752,284 @@ async def get_admin_journal_entry_reconciliation_list(
     if isinstance(res.get('data'), dict):
         return res['data']
     return {'code': 0, 'status': True, 'data': []}
+
+
+@router.post(
+    '/get-client-account-journal-entry-list',
+    tags=["Client Journal Entries"],
+    summary="Get Journal Entries List (Client)",
+    description="Returns paginated accounting moves belonging to the authenticated fuel station.",
+)
+@log_api_activity("Journal Entries", "GetClientJournalEntryList")
+@login_required
+async def get_client_journal_entry_list(
+    request: Request,
+    body: GetJournalEntryListRequest = Body(default={}),
+    dictionary: dict = Depends(get_auth_dictionary),
+):
+    response = {'code': 0, 'status': True}
+    auth_data = dictionary.get('data') or {}
+    if not (
+        auth_data.get('is_super_user')
+        or auth_data.get('client_manage_invoices')
+        or auth_data.get('client_create_invoice')
+        or auth_data.get('client_view_all_invoices')
+        or auth_data.get('client_view_own_invoices')
+        or auth_data.get('client_manage_bills')
+        or auth_data.get('client_create_bill')
+        or auth_data.get('client_view_all_bills')
+        or auth_data.get('client_view_own_bills')
+        or auth_data.get('client_manage_payments')
+        or auth_data.get('client_view_payments')
+        or auth_data.get('client_manage_debit_invoice')
+        or auth_data.get('client_create_debit_invoice')
+        or auth_data.get('client_view_all_debit_invoice')
+        or auth_data.get('client_view_own_debit_invoice')
+    ):
+        return {'code': 1, 'status': False, 'message': 'Access Denied.'}
+
+    # Client scope comes only from the authenticated session. No client-supplied
+    # company or mobile_user_id is accepted for authorization.
+    industry_id = auth_data.get('industry_id')
+    if not industry_id:
+        return {'code': 1, 'status': False, 'message': 'Authenticated fuel station is required.'}
+
+    can_view_all = bool(
+        auth_data.get('is_super_user')
+        or auth_data.get('client_manage_invoices')
+        or auth_data.get('client_view_all_invoices')
+        or auth_data.get('client_manage_bills')
+        or auth_data.get('client_view_all_bills')
+        or auth_data.get('client_manage_payments')
+        or auth_data.get('client_view_payments')
+        or auth_data.get('client_manage_debit_invoice')
+        or auth_data.get('client_view_all_debit_invoice')
+    )
+    payload = {
+        'industry_id': industry_id,
+        'filler_id': None if can_view_all else (auth_data.get('user_id') or auth_data.get('id')),
+        'status_ids': body.status_ids,
+        'start_date': body.from_date,
+        'end_date': body.to_date,
+        'column': body.column,
+        'search_word': body.search_word,
+        'page': body.page or 1,
+        'limit': body.limit or 80,
+    }
+    if payload['filler_id'] is None and not can_view_all:
+        return {'code': 1, 'status': False, 'message': 'Authenticated user scope is unavailable.'}
+
+    res = await DatabaseHandler.execute_query(
+        "CALL public.get_client_journal_entry_list($1)", params=[json.dumps(payload)]
+    )
+    if not res.get('status'):
+        return {'code': 1, 'status': False, 'message': res.get('message', 'Unable to retrieve journal entries.')}
+    if isinstance(res.get('data'), dict):
+        response.update(res['data'])
+    else:
+        response.update({'total_records': 0, 'total_pages': 0, 'page_size': body.limit or 80, 'data': []})
+    return response
+
+
+@router.post(
+    '/get-client-journal-entry-reconciliation-list',
+    tags=["Client Journal Entries"],
+    summary="Get Direct Journal Entry Reconciliation Lines (Client)",
+    description="Returns eligible Direct Journal Entry lines for reconciliation with the selected entry.",
+)
+@log_api_activity("Journal Entries", "GetClientManualDirectJournalEntryReconciliationList")
+@login_required
+async def get_client_journal_entry_reconciliation_list(
+    request: Request,
+    body: GetClientJournalEntryReconciliationListRequest = Body(...),
+    dictionary: dict = Depends(get_auth_dictionary),
+):
+    auth_data = dictionary.get('data') or {}
+    if not (
+        auth_data.get('is_super_user')
+        or auth_data.get('client_manage_invoices')
+        or auth_data.get('client_create_invoice')
+        or auth_data.get('client_view_all_invoices')
+        or auth_data.get('client_view_own_invoices')
+        or auth_data.get('client_manage_bills')
+        or auth_data.get('client_create_bill')
+        or auth_data.get('client_view_all_bills')
+        or auth_data.get('client_view_own_bills')
+        or auth_data.get('client_manage_payments')
+        or auth_data.get('client_view_payments')
+        or auth_data.get('client_manage_debit_invoice')
+        or auth_data.get('client_create_debit_invoice')
+        or auth_data.get('client_view_all_debit_invoice')
+        or auth_data.get('client_view_own_debit_invoice')
+    ):
+        return {'code': 1, 'status': False, 'message': 'Access Denied.'}
+
+    industry_id = auth_data.get('industry_id')
+    if not industry_id:
+        return {'code': 1, 'status': False, 'message': 'Authenticated fuel station is required.'}
+
+    can_view_all = bool(
+        auth_data.get('is_super_user')
+        or auth_data.get('client_manage_invoices')
+        or auth_data.get('client_view_all_invoices')
+        or auth_data.get('client_manage_bills')
+        or auth_data.get('client_view_all_bills')
+        or auth_data.get('client_manage_payments')
+        or auth_data.get('client_view_payments')
+        or auth_data.get('client_manage_debit_invoice')
+        or auth_data.get('client_view_all_debit_invoice')
+    )
+    filler_id = None if can_view_all else (auth_data.get('user_id') or auth_data.get('id'))
+    if filler_id is None and not can_view_all:
+        return {'code': 1, 'status': False, 'message': 'Authenticated user scope is unavailable.'}
+
+    payload = body.model_dump(mode='json')
+    payload.update({
+        'industry_id': industry_id,
+        'filler_id': filler_id,
+    })
+    res = await DatabaseHandler.execute_query(
+        "CALL public.get_client_journal_entry_reconciliation_list($1)",
+        params=[json.dumps(payload)],
+    )
+    if not res.get('status'):
+        return {
+            'code': 1,
+            'status': False,
+            'message': res.get('message', 'Unable to retrieve eligible reconciliation Journal Entry lines.'),
+        }
+    if isinstance(res.get('data'), dict):
+        return res['data']
+    return {
+        'code': 0,
+        'status': True,
+        'data': [],
+    }
+
+
+@router.post(
+    '/reconcile-client-journal-entry',
+    tags=["Client Journal Entries"],
+    summary="Reconcile Client Journal Entries",
+    description="Reconciles matching Receivable or Payable journal items between two eligible Manual Direct Journal Entries.",
+)
+@log_api_activity("Journal Entries", "ReconcileClientJournalEntry")
+@login_required
+async def reconcile_client_journal_entry(
+    request: Request,
+    body: ReconcileClientJournalEntryRequest = Body(...),
+    dictionary: dict = Depends(get_auth_dictionary),
+):
+    auth_data = dictionary.get('data') or {}
+    if not (
+        auth_data.get('is_super_user')
+        or auth_data.get('client_manage_invoices')
+        or auth_data.get('client_manage_bills')
+        or auth_data.get('client_manage_debit_invoice')
+    ):
+        return {'code': 1, 'status': False, 'message': 'Access Denied.'}
+
+    industry_id = auth_data.get('industry_id')
+    if not industry_id:
+        return {'code': 1, 'status': False, 'message': 'Authenticated fuel station is required.'}
+
+    can_view_all = bool(
+        auth_data.get('is_super_user')
+        or auth_data.get('client_manage_invoices')
+        or auth_data.get('client_view_all_invoices')
+        or auth_data.get('client_manage_bills')
+        or auth_data.get('client_view_all_bills')
+        or auth_data.get('client_manage_payments')
+        or auth_data.get('client_view_payments')
+        or auth_data.get('client_manage_debit_invoice')
+        or auth_data.get('client_view_all_debit_invoice')
+    )
+    filler_id = None if can_view_all else (auth_data.get('user_id') or auth_data.get('id'))
+    if filler_id is None and not can_view_all:
+        return {'code': 1, 'status': False, 'message': 'Authenticated user scope is unavailable.'}
+
+    # The request logger provides the parsed body here; the schema has already
+    # validated both Journal Entry IDs before this handler runs.
+    payload = dict(request.state.payload or {})
+    payload.update({
+        'selected_move_id': body.selected_move_id,
+        'candidate_move_id': body.candidate_move_id,
+        'industry_id': industry_id,
+        'filler_id': filler_id,
+    })
+    res = await DatabaseHandler.execute_query(
+        "CALL public.reconcile_client_journal_entry($1)",
+        params=[json.dumps(payload)],
+    )
+    if not res.get('status') or not isinstance(res.get('data'), dict):
+        return {
+            'code': 1,
+            'status': False,
+            'message': res.get('message', 'Journal Entries could not be reconciled.'),
+        }
+
+    data = res['data']
+    if data.get('status'):
+        try:
+            keys = await cache.keys(f"*account_move_*fs_{industry_id}*")
+            if keys:
+                for key in keys:
+                    await cache.delete(key)
+        except Exception:
+            pass
+    return data
+
+
+@router.post(
+    '/unreconcile-client-journal-entry',
+    tags=["Client Journal Entries"],
+    summary="Unreconcile selected Client Journal Items",
+    description="Unreconciles direct allocations by partial reconciliation ID or uses the legacy journal item selection.",
+)
+@log_api_activity("Journal Entries", "UnreconcileClientJournalEntry")
+@login_required
+async def unreconcile_client_journal_entry(
+    request: Request,
+    body: UnreconcileClientJournalEntryRequest = Body(...),
+    dictionary: dict = Depends(get_auth_dictionary),
+):
+    auth_data = dictionary.get('data') or {}
+    can_unreconcile_net_off = bool(
+        auth_data.get('is_super_user')
+        or auth_data.get('client_manage_invoices')
+        or auth_data.get('client_manage_bills')
+    )
+    if not (can_unreconcile_net_off or auth_data.get('client_manage_debit_invoice')):
+        return {'code': 1, 'status': False, 'message': 'Access Denied.'}
+
+    industry_id = auth_data.get('industry_id')
+    if not industry_id:
+        return {'code': 1, 'status': False, 'message': 'Authenticated Industry is required.'}
+
+    payload = body.model_dump(mode='json', exclude_none=True)
+    payload['industry_id'] = industry_id
+    payload['can_unreconcile_net_off'] = can_unreconcile_net_off
+    res = await DatabaseHandler.execute_query(
+        "CALL public.unreconcile_client_journal_entry($1)",
+        params=[json.dumps(payload)],
+    )
+    if not res.get('status') or not isinstance(res.get('data'), dict):
+        return {
+            'code': 1,
+            'status': False,
+            'message': res.get('message') or 'Journal Items could not be unreconciled.',
+        }
+
+    data = res['data']
+    if data.get('status'):
+        try:
+            keys = await cache.keys(f'*account_*fs_{industry_id}*')
+            if keys:
+                await cache.delete(*keys)
+        except Exception:
+            pass
+    return data
+
 
 @router.post(
     '/reconcile-admin-journal-entry',
@@ -1029,6 +2070,7 @@ async def reconcile_admin_journal_entry(
         except Exception:
             pass
     return data
+
 
 @router.post(
     '/unreconcile-admin-journal-entry',
@@ -1071,6 +2113,1120 @@ async def unreconcile_admin_journal_entry(
         except Exception:
             pass
     return data
+
+
+@router.post(
+    '/get-invoice-nozzle-dropdown',
+    tags=["Client Invoices"],
+    summary="Get Invoice Nozzle Dropdown",
+    description="Endpoint for retrieving available nozzles for an invoice line, considering the given fuel type and active fuel shifts.",
+    responses={
+        200: {
+            "description": "Successful Response",
+            "content": {
+                "application/json": {
+                    "examples": {
+                        "success": {
+                            "summary": "Dropdown Fetched",
+                            "value": {
+                                "code": 0,
+                                "status": True,
+                                "data": [
+                                    {
+                                        "id": 1,
+                                        "name": "Nozzle 01"
+                                    }
+                                ]
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+)
+@log_api_activity("Invoices", "GetInvoiceNozzleDropdown")
+@login_required
+async def get_invoice_nozzle_dropdown(
+    request: Request,
+    dictionary: dict = Depends(get_auth_dictionary)
+):
+    """
+        Input Handling:
+            Receives payload with required `shift_id` and optional `fuel_type_id` to filter the nozzles.
+
+        Permission Validation:
+            Requires an authenticated user with `is_super_user`, `client_manage_invoices`, `client_create_invoice`, `client_manage_bills`, or `client_create_bill` permission.
+            Uses the authenticated user's active fuel station; a client cannot choose another station.
+
+        Database Integration:
+            Invokes stored procedure `CALL public.get_invoice_nozzle_dropdown($1)` passing in `industry_id`, `shift_id`, and `fuel_type_id`.
+
+        Response Handling:
+            Returns a list of matching nozzles in the format `[{id: 1, name: 'Nozzle 1'}, ...]`.
+
+        Purpose:
+            Provides a dropdown of available nozzles for constructing invoice lines, ensuring nozzles are active and not locked by another shift.
+    """
+    response = {'code': 0, 'status': True}
+
+    if not (
+        dictionary['data'].get('is_super_user')
+        or dictionary['data'].get('client_manage_invoices')
+        or dictionary['data'].get('client_create_invoice')
+        or dictionary['data'].get('client_manage_bills')
+        or dictionary['data'].get('client_create_bill')
+    ):
+        return {
+            'code': 1,
+            'message': 'Access Denied.',
+            'status': False
+        }
+
+    data = getattr(request.state, 'payload', {}) or {}
+    shift_id = data.get('shift_id')
+    fuel_type_id = data.get('fuel_type_id')
+
+    if not shift_id:
+        return {
+            'code': 1,
+            'message': 'Shift ID is required.',
+            'status': False
+        }
+
+    fs_id = dictionary['data'].get('industry_id')
+    payload = {
+        'industry_id': fs_id,
+        'shift_id': shift_id,
+        'fuel_type_id': fuel_type_id
+    }
+
+    res_db = await DatabaseHandler.execute_query("CALL public.get_invoice_nozzle_dropdown($1)", params=[json.dumps(payload)])
+    if res_db.get('status'):
+        res_data = res_db.get('data', [])
+        if isinstance(res_data, dict):
+            response.update(res_data)
+        else:
+            response['data'] = res_data
+    else:
+        response.update({'code': 1, 'message': 'Internal Server Error', 'status': False})
+
+    return response
+
+
+@router.get(
+    '/get-client-account-move-dropdown-list',
+    tags=["Client Invoices"],
+    summary="Get Client Invoice Dropdown List",
+    description="Endpoint for retrieving invoices for dropdown selection for client users.",
+    responses={
+        200: {
+            "description": "Successful Response",
+            "content": {
+                "application/json": {
+                    "examples": {
+                        "success": {
+                            "summary": "Dropdown Fetched",
+                            "value": {
+                                "code": 0,
+                                "status": True,
+                                "data": [
+                                    {
+                                        "id": 1,
+                                        "name": "INV/2026/00001"
+                                    }
+                                ]
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+)
+@router.get(
+    '/get-client-account-move-dropdown',
+    tags=["Client Invoices"],
+    summary="Get Client Invoice Dropdown",
+    description="Endpoint for retrieving invoices for dropdown selection for client users.",
+    include_in_schema=False
+)
+@log_api_activity("Invoices", "GetClientAccountMoveDropdownList")
+@login_required
+async def get_client_account_move_dropdown_list(
+    request: Request,
+    dictionary: dict = Depends(get_auth_dictionary)
+):
+    response = {'code': 0, 'status': True}
+
+    if not (
+        dictionary['data'].get('is_super_user')
+        or dictionary['data'].get('client_manage_invoices')
+        or dictionary['data'].get('client_view_all_invoices')
+        or dictionary['data'].get('client_view_own_invoices')
+    ):
+        return {
+            'code': 1,
+            'message': 'Access Denied.',
+            'status': False
+        }
+
+    fs_id = dictionary['data'].get('industry_id')
+    cache_key = f"industry_client_account_move_dropdown_list_fs_{fs_id}_default" if fs_id else "industry_account_move_dropdown_list_default_all_records"
+
+    try:
+        cached_data = await cache.get(cache_key)
+        if cached_data:
+            response['data'] = json.loads(cached_data)
+            return response
+    except Exception:
+        pass
+
+    params_data = {}
+    if fs_id:
+        params_data['industry_id'] = fs_id
+
+    res_db = await DatabaseHandler.execute_query("CALL public.get_account_move_dropdown_list($1)", params=[json.dumps(params_data)])
+    if res_db.get('status'):
+        res_data = res_db.get('data', [])
+        if isinstance(res_data, dict):
+            response.update(res_data)
+        else:
+            response['data'] = res_data
+    else:
+        response.update({'code': 1, 'message': 'Internal Server Error', 'status': False})
+        return response
+
+    if response.get('status'):
+        try:
+            await cache.set(cache_key, json.dumps(response.get('data', [])), ex=CACHE_DEFAULT_TIMEOUT)
+        except Exception:
+            pass
+
+    return response
+
+
+@router.get(
+    '/get-client-vendor-bill-dropdown',
+    tags=["Client Vendor Bills"],
+    summary="Get Client Vendor Bill Dropdown",
+    description="Endpoint for retrieving vendor bills for dropdown selection for client users.",
+    responses={
+        200: {
+            "description": "Dropdown list retrieved successfully.",
+            "content": {
+                "application/json": {
+                    "example": {
+                        "code": 0,
+                        "status": True,
+                        "data": [
+                            {"id": 1, "name": "BILL/2026/001"}
+                        ]
+                    }
+                }
+            }
+        }
+    }
+)
+@log_api_activity("Vendor Bills", "GetClientVendorBillDropdown")
+@login_required
+async def get_client_vendor_bill_dropdown(
+    request: Request,
+    dictionary: dict = Depends(get_auth_dictionary)
+):
+    response = {'code': 0, 'status': True}
+
+    if not (
+        dictionary['data'].get('is_super_user')
+        or dictionary['data'].get('client_manage_bills')
+        or dictionary['data'].get('client_view_all_bills')
+        or dictionary['data'].get('client_view_own_bills')
+    ):
+        return {
+            'code': 1,
+            'message': 'Access Denied.',
+            'status': False
+        }
+
+    fs_id = dictionary['data'].get('industry_id')
+    params_data = {}
+    if fs_id:
+        params_data['industry_id'] = fs_id
+
+    res_db = await DatabaseHandler.execute_query("CALL public.get_client_vendor_bill_dropdown($1)", params=[json.dumps(params_data)])
+    if res_db.get('status'):
+        res_data = res_db.get('data', [])
+        if isinstance(res_data, dict):
+            response.update(res_data)
+        else:
+            response['data'] = res_data
+    else:
+        response.update({'code': 1, 'message': 'Internal Server Error', 'status': False})
+        return response
+
+    return response
+
+
+
+
+
+@router.get(
+    '/get-client-account-move-form/{rec_id}',
+    tags=["Client Invoices"],
+    summary="Get Client Invoice Form",
+    description="Endpoint for retrieving single invoice details by ID for client users.",
+    responses={
+        200: {
+            "description": "Successful Response",
+            "content": {
+                "application/json": {
+                    "examples": {
+                        "success": {
+                            "summary": "Form Fetched",
+                            "value": {
+                                "code": 0,
+                                "status": True,
+                                "data": {
+                                    "id": 1,
+                                    "name": "INV/2026/00001",
+                                    "subscription_id": 1,
+                                    "amount_untaxed": 100.0,
+                                    "amount_tax": 15.0,
+                                    "amount_total": 115.0,
+                                    "amount_residual": 115.0,
+                                    "amount_due": 115.0,
+                                    "payment_status": "Not Paid",
+                                    "lines": [],
+                                    "payments": []
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+)
+@router.get(
+    '/get-client-vendor-bill-form/{rec_id}',
+    tags=["Client Vendor Bills"],
+    include_in_schema=False
+)
+@log_api_activity("Invoices", "GetClientAccountMoveForm")
+@login_required
+async def get_client_account_move_form(
+    request: Request,
+    rec_id: int,
+    dictionary: dict = Depends(get_auth_dictionary)
+):
+    response = {'code': 0, 'status': True}
+
+    is_master_or_all = bool(
+        dictionary['data'].get('is_super_user')
+        or dictionary['data'].get('client_manage_invoices')
+        or dictionary['data'].get('client_view_all_invoices')
+        or dictionary['data'].get('client_manage_bills')
+        or dictionary['data'].get('client_view_all_bills')
+        or dictionary['data'].get('client_manage_debit_invoice')
+        or dictionary['data'].get('client_view_all_debit_invoice')
+    )
+    can_view_own = bool(
+        dictionary['data'].get('client_create_invoice')
+        or dictionary['data'].get('client_view_own_invoices')
+        or dictionary['data'].get('client_create_bill')
+        or dictionary['data'].get('client_view_own_bills')
+        or dictionary['data'].get('client_create_debit_invoice')
+        or dictionary['data'].get('client_view_own_debit_invoice')
+    )
+
+    has_browser_invoice_view = bool(
+        dictionary['data'].get('client_view_browser_sale')
+        or dictionary['data'].get('client_manage_browser_sale')
+        or dictionary['data'].get('client_view_browsers')
+        or dictionary['data'].get('client_manage_browsers')
+    )
+
+    if not (is_master_or_all or can_view_own or has_browser_invoice_view):
+        return {
+            'code': 1,
+            'message': 'Access Denied.',
+            'status': False
+        }
+
+    fs_id = dictionary['data'].get('industry_id')
+    form_payload = {'rec_id': rec_id, 'image_url': filestore_url}
+    if fs_id:
+        form_payload['industry_id'] = fs_id
+
+    res = await DatabaseHandler.execute_query("CALL public.get_account_move_form($1)", params=[json.dumps(form_payload)])
+    if res.get('status') and res.get('data'):
+        if isinstance(res.get('data'), dict):
+            procedure_response = _normalize_account_move_form_journal_entry_ids(res['data'])
+            form_data = procedure_response.get('data') if isinstance(procedure_response.get('data'), dict) else procedure_response
+            if not (is_master_or_all or can_view_own) and has_browser_invoice_view:
+                if not form_data.get('browser_id'):
+                    return {
+                        'code': 1,
+                        'message': 'Access Denied.',
+                        'status': False
+                    }
+            if not is_master_or_all and can_view_own and not (has_browser_invoice_view and form_data.get('browser_id')):
+                current_user_id = dictionary['data'].get('user_id') or dictionary['data'].get('id')
+                record_filler_id = form_data.get('filler_id')
+                record_user_id = form_data.get('mobile_user_id')
+                if current_user_id is not None:
+                    # If filler_id exists, match against filler_id; otherwise match against mobile_user_id if present
+                    is_owner = False
+                    if record_filler_id is not None and int(record_filler_id) == int(current_user_id):
+                        is_owner = True
+                    elif record_filler_id is None and record_user_id is not None and int(record_user_id) == int(current_user_id):
+                        is_owner = True
+                    elif record_filler_id is None and record_user_id is None:
+                        is_owner = True
+
+                    if not is_owner:
+                        return {
+                            'code': 1,
+                            'message': 'Access Denied.',
+                            'status': False
+                        }
+            response.update(procedure_response)
+        else:
+            response.update({'code': 1, 'status': False, 'message': 'Record not found.'})
+    else:
+        response.update({'code': 1, 'status': False, 'message': 'Record not found.'})
+    return response
+
+
+@router.post(
+    '/update-client-account-move',
+    tags=["Client Invoices"],
+    summary="Update Client Invoice",
+    description="Endpoint for updating invoice details for client users.",
+    responses={
+        200: {
+            "description": "Successful Response",
+            "content": {
+                "application/json": {
+                    "examples": {
+                        "success": {
+                            "summary": "Invoice Updated Successfully",
+                            "value": {
+                                "code": 0,
+                                "status": True,
+                                "message": "Invoice updated successfully."
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+)
+@router.post(
+    '/update-client-vendor-bill',
+    tags=["Client Vendor Bills"],
+    include_in_schema=False
+)
+@log_api_activity("Invoices", "UpdateClientAccountMove")
+@login_required
+async def update_client_account_move(
+    request: Request,
+    body: UpdateAccountMoveRequest = Body(default={}),
+    dictionary: dict = Depends(get_auth_dictionary)
+):
+    response = {'code': 0, 'status': True}
+
+    if not (
+        dictionary['data'].get('is_super_user')
+        or dictionary['data'].get('client_manage_invoices')
+        or dictionary['data'].get('client_manage_bills')
+        or dictionary['data'].get('client_manage_debit_invoice')
+        or dictionary['data'].get('client_manage_browsers')
+    ):
+        return {
+            'code': 1,
+            'message': 'Access Denied.',
+            'status': False
+        }
+
+    data = dict(request.state.payload or {})
+    # data['accounting_origin'] = 'admin' if dictionary['data'].get('is_super_user') else 'client'
+    data['accounting_origin'] = 'client'
+    fs_id = dictionary['data'].get('industry_id')
+    if fs_id:
+        data['industry_id'] = fs_id
+    user_id = dictionary['data'].get('user_id') or dictionary['data'].get('id')
+    is_super_user = bool(dictionary['data'].get('is_super_user'))
+    data['acting_user_id'] = user_id
+    data['is_super_user'] = is_super_user
+    data['must_be_shift_member'] = bool(dictionary['data'].get('client_debit_invoice_must_be_shift_member')) and not is_super_user
+
+    res = await DatabaseHandler.execute_query("CALL public.update_account_move($1)", params=[json.dumps(data or {})])
+    if res.get('status') and res.get('data'):
+        if isinstance(res.get('data'), dict):
+            response.update(res['data'])
+            try:
+                if fs_id:
+                    move_keys = await cache.keys(f"*account_move_*fs_{fs_id}*")
+                    payment_keys = await cache.keys(f"*account_payment_*fs_{fs_id}*")
+                    all_keys = list(set((move_keys or []) + (payment_keys or [])))
+                    if all_keys:
+                        await cache.delete(*all_keys)
+                else:
+                    move_keys = await cache.keys("industry_account_move_*")
+                    payment_keys = await cache.keys("industry_account_payment_*")
+                    all_keys = list(set((move_keys or []) + (payment_keys or [])))
+                    if all_keys:
+                        await cache.delete(*all_keys)
+            except Exception:
+                pass
+    else:
+        response.update({
+            'code': 1,
+            'status': False,
+            'message': res.get('message', 'Operation failed.')
+        })
+    return response
+
+
+@router.post(
+    '/update-client-account-move-v2',
+    tags=["Client Invoices"],
+    summary="Update Client Invoice V2 (UPSERT Lines)",
+    description="Endpoint for updating invoice details with line-level UPSERT and linked debit transaction sync.",
+    responses={
+        200: {
+            "description": "Successful Response",
+            "content": {
+                "application/json": {
+                    "examples": {
+                        "success": {
+                            "summary": "Invoice Updated Successfully",
+                            "value": {
+                                "code": 0,
+                                "status": True,
+                                "message": "Invoice updated successfully (v2)."
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+)
+@log_api_activity("Invoices", "UpdateClientAccountMoveV2")
+@login_required
+async def update_client_account_move_v2(
+    request: Request,
+    body: UpdateAccountMoveRequest = Body(default={}),
+    dictionary: dict = Depends(get_auth_dictionary)
+):
+    response = {'code': 0, 'status': True}
+
+    if not (
+        dictionary['data'].get('is_super_user')
+        or dictionary['data'].get('client_manage_invoices')
+        or dictionary['data'].get('client_manage_bills')
+        or dictionary['data'].get('client_manage_debit_invoice')
+        or dictionary['data'].get('client_manage_browsers')
+    ):
+        return {
+            'code': 1,
+            'message': 'Access Denied.',
+            'status': False
+        }
+
+    data = dict(request.state.payload or {})
+    # data['accounting_origin'] = 'admin' if dictionary['data'].get('is_super_user') else 'client'
+    data['accounting_origin'] = 'client'
+    fs_id = dictionary['data'].get('industry_id')
+    if fs_id:
+        data['industry_id'] = fs_id
+    user_id = dictionary['data'].get('user_id') or dictionary['data'].get('id')
+    is_super_user = bool(dictionary['data'].get('is_super_user'))
+    data['acting_user_id'] = user_id
+    data['is_super_user'] = is_super_user
+    data['must_be_shift_member'] = bool(dictionary['data'].get('client_debit_invoice_must_be_shift_member')) and not is_super_user
+
+    res = await DatabaseHandler.execute_query("CALL public.update_account_move_v2($1)", params=[json.dumps(data or {})])
+    if res.get('status') and res.get('data'):
+        if isinstance(res.get('data'), dict):
+            response.update(res['data'])
+            try:
+                if fs_id:
+                    move_keys = await cache.keys(f"*account_move_*fs_{fs_id}*")
+                    payment_keys = await cache.keys(f"*account_payment_*fs_{fs_id}*")
+                    all_keys = list(set((move_keys or []) + (payment_keys or [])))
+                    if all_keys:
+                        await cache.delete(*all_keys)
+                else:
+                    move_keys = await cache.keys("industry_account_move_*")
+                    payment_keys = await cache.keys("industry_account_payment_*")
+                    all_keys = list(set((move_keys or []) + (payment_keys or [])))
+                    if all_keys:
+                        await cache.delete(*all_keys)
+            except Exception:
+                pass
+    else:
+        response.update({
+            'code': 1,
+            'status': False,
+            'message': res.get('message', 'Operation failed.')
+        })
+    return response
+
+
+@router.post(
+    '/confirm-client-account-move',
+    tags=["Client Invoices"],
+    summary="Confirm Client Invoice (Account Move)",
+    description="Endpoint for confirming a draft invoice for client users and generating its final sequence number.",
+    responses={
+        200: {
+            "description": "Successful Response",
+            "content": {
+                "application/json": {
+                    "examples": {
+                        "success": {
+                            "summary": "Invoice Confirmed Successfully",
+                            "value": {
+                                "code": 0,
+                                "status": True,
+                                "message": "Account move confirmed successfully.",
+                                "data": {"id": 1, "name": "INV/2026/1", "state_id": 2}
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+)
+@router.post(
+    '/confirm-client-vendor-bill',
+    tags=["Client Vendor Bills"],
+    include_in_schema=False
+)
+@log_api_activity("Invoices", "ConfirmClientAccountMove")
+@login_required
+async def confirm_client_account_move(
+    request: Request,
+    body: ConfirmAccountMoveRequest = Body(default={}),
+    dictionary: dict = Depends(get_auth_dictionary)
+):
+    response = {'code': 0, 'status': True}
+
+    if not (
+        dictionary['data'].get('is_super_user')
+        or dictionary['data'].get('client_manage_invoices')
+        or dictionary['data'].get('client_manage_bills')
+        or dictionary['data'].get('client_manage_debit_invoice')
+        or dictionary['data'].get('client_manage_browsers')
+    ):
+        return {
+            'code': 1,
+            'message': 'Access Denied.',
+            'status': False
+        }
+
+    data = dict(request.state.payload or {})
+    rec_id = data.get("id") or body.id
+    fs_id = dictionary['data'].get('industry_id')
+    user_id = dictionary['data'].get('user_id') or dictionary['data'].get('id')
+    is_super_user = bool(dictionary['data'].get('is_super_user'))
+    payload = {
+        "rec_id": rec_id,
+        "industry_id": fs_id,
+        "accounting_origin": 'client',
+        "acting_user_id": user_id,
+        "is_super_user": is_super_user,
+        "must_be_shift_member": bool(dictionary['data'].get('client_debit_invoice_must_be_shift_member')) and not is_super_user,
+    }
+
+    res = await DatabaseHandler.execute_query("CALL public.confirm_account_move($1)", params=[json.dumps(payload)])
+    if res.get('status') and res.get('data'):
+        if isinstance(res.get('data'), dict):
+            response.update(res['data'])
+            try:
+                if fs_id:
+                    move_keys = await cache.keys(f"*account_move_*fs_{fs_id}*")
+                    payment_keys = await cache.keys(f"*account_payment_*fs_{fs_id}*")
+                    all_keys = list(set((move_keys or []) + (payment_keys or [])))
+                    if all_keys:
+                        await cache.delete(*all_keys)
+                else:
+                    move_keys = await cache.keys("industry_account_move_*")
+                    payment_keys = await cache.keys("industry_account_payment_*")
+                    all_keys = list(set((move_keys or []) + (payment_keys or [])))
+                    if all_keys:
+                        await cache.delete(*all_keys)
+            except Exception:
+                pass
+    else:
+        response.update({
+            'code': 1,
+            'status': False,
+            'message': res.get('message', 'Operation failed.')
+        })
+    return response
+
+
+@router.post(
+    '/reset-client-account-move-to-draft',
+    tags=["Client Invoices"],
+    summary="Reset Client Invoice to Draft",
+    description="Endpoint for resetting a confirmed invoice or bill back to draft state for client users.",
+    responses={
+        200: {
+            "description": "Successful Response",
+            "content": {
+                "application/json": {
+                    "examples": {
+                        "success": {
+                            "summary": "Client Invoice Reset to Draft Successfully",
+                            "value": {
+                                "code": 0,
+                                "status": True,
+                                "message": "Account move reset to draft successfully.",
+                                "data": {"id": 1, "name": "INV/2026/1", "state_id": 1}
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+)
+@router.post(
+    '/reset-client-vendor-bill-to-draft',
+    tags=["Client Vendor Bills"],
+    include_in_schema=False
+)
+@log_api_activity("Invoices", "ResetClientAccountMoveToDraft")
+@login_required
+async def reset_client_account_move_to_draft(
+    request: Request,
+    body: ResetAccountMoveToDraftRequest = Body(default={}),
+    dictionary: dict = Depends(get_auth_dictionary)
+):
+    response = {'code': 0, 'status': True}
+
+    if not (
+        dictionary['data'].get('is_super_user')
+        or dictionary['data'].get('client_manage_invoices')
+        or dictionary['data'].get('client_manage_bills')
+        or dictionary['data'].get('client_manage_debit_invoice')
+        or dictionary['data'].get('client_manage_browsers')
+    ):
+        return {
+            'code': 1,
+            'message': 'Access Denied.',
+            'status': False
+        }
+
+    data = dict(request.state.payload or {})
+    rec_id = data.get("id") or body.id
+    fs_id = dictionary['data'].get('industry_id')
+    user_id = dictionary['data'].get('user_id') or dictionary['data'].get('id')
+    is_super_user = bool(dictionary['data'].get('is_super_user'))
+    payload = {
+        "rec_id": rec_id,
+        "industry_id": fs_id,
+        "acting_user_id": user_id,
+        "is_super_user": is_super_user,
+        "must_be_shift_member": bool(dictionary['data'].get('client_debit_invoice_must_be_shift_member')) and not is_super_user,
+    }
+
+    res = await DatabaseHandler.execute_query("CALL public.reset_account_move_to_draft($1)", params=[json.dumps(payload)])
+    if res.get('status') and res.get('data'):
+        if isinstance(res.get('data'), dict):
+            response.update(res['data'])
+            try:
+                if fs_id:
+                    move_keys = await cache.keys(f"*account_move_*fs_{fs_id}*")
+                    payment_keys = await cache.keys(f"*account_payment_*fs_{fs_id}*")
+                    all_keys = list(set((move_keys or []) + (payment_keys or [])))
+                    if all_keys:
+                        await cache.delete(*all_keys)
+                else:
+                    move_keys = await cache.keys("industry_account_move_*")
+                    payment_keys = await cache.keys("industry_account_payment_*")
+                    all_keys = list(set((move_keys or []) + (payment_keys or [])))
+                    if all_keys:
+                        await cache.delete(*all_keys)
+            except Exception:
+                pass
+    else:
+        response.update({
+            'code': 1,
+            'status': False,
+            'message': res.get('message', 'Operation failed.')
+        })
+    return response
+
+
+@router.get(
+    '/delete-client-account-move/{rec_id}',
+    tags=["Client Invoices"],
+    summary="Delete Client Invoice",
+    description="Endpoint for deleting an invoice by ID for client users.",
+    responses={
+        200: {
+            "description": "Successful Response",
+            "content": {
+                "application/json": {
+                    "examples": {
+                        "success": {
+                            "summary": "Invoice Deleted Successfully",
+                            "value": {
+                                "code": 0,
+                                "status": True,
+                                "message": "Invoice deleted successfully."
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+)
+@router.post(
+    '/delete-client-account-move/{rec_id}',
+    tags=["Client Invoices"],
+    include_in_schema=False
+)
+@router.get(
+    '/delete-client-vendor-bill/{rec_id}',
+    tags=["Client Vendor Bills"],
+    include_in_schema=False
+)
+@router.post(
+    '/delete-client-vendor-bill/{rec_id}',
+    tags=["Client Vendor Bills"],
+    include_in_schema=False
+)
+@log_api_activity("Invoices", "DeleteClientAccountMove")
+@login_required
+async def delete_client_account_move(
+    request: Request,
+    rec_id: int,
+    dictionary: dict = Depends(get_auth_dictionary)
+):
+    response = {'code': 0, 'status': True}
+
+    if not (
+        dictionary['data'].get('is_super_user')
+        or dictionary['data'].get('client_manage_invoices')
+        or dictionary['data'].get('client_manage_bills')
+        or dictionary['data'].get('client_manage_debit_invoice')
+        or dictionary['data'].get('client_manage_browsers')
+    ):
+        return {
+            'code': 1,
+            'message': 'Access Denied.',
+            'status': False
+        }
+
+    fs_id = dictionary['data'].get('industry_id')
+    user_id = dictionary['data'].get('user_id') or dictionary['data'].get('id')
+    is_super_user = bool(dictionary['data'].get('is_super_user'))
+    delete_payload = {
+        'rec_id': rec_id,
+        'acting_user_id': user_id,
+        'is_super_user': is_super_user,
+        'must_be_shift_member': bool(dictionary['data'].get('client_debit_invoice_must_be_shift_member')) and not is_super_user,
+    }
+    if fs_id:
+        delete_payload['industry_id'] = fs_id
+
+    res = await DatabaseHandler.execute_query("CALL public.delete_account_move($1)", params=[json.dumps(delete_payload)])
+    if res.get('status') and res.get('data'):
+        if isinstance(res.get('data'), dict):
+            response.update(res['data'])
+            try:
+                if fs_id:
+                    move_keys = await cache.keys(f"*account_move_*fs_{fs_id}*")
+                    payment_keys = await cache.keys(f"*account_payment_*fs_{fs_id}*")
+                    all_keys = list(set((move_keys or []) + (payment_keys or [])))
+                    if all_keys:
+                        await cache.delete(*all_keys)
+                else:
+                    move_keys = await cache.keys("industry_account_move_*")
+                    payment_keys = await cache.keys("industry_account_payment_*")
+                    all_keys = list(set((move_keys or []) + (payment_keys or [])))
+                    if all_keys:
+                        await cache.delete(*all_keys)
+            except Exception:
+                pass
+    else:
+        response.update({
+            'code': 1,
+            'status': False,
+            'message': res.get('message', 'Operation failed.')
+        })
+    return response
+
+
+@router.post(
+    '/client-add-account-move-image/{move_id}',
+    tags=["Client Invoices"],
+    summary="Add Image to Account Move (Client)",
+    description="Endpoint for uploading and linking an image attachment to an existing account move.",
+    responses={
+        200: {
+            "description": "Successful Response",
+            "content": {
+                "application/json": {
+                    "examples": {
+                        "success": {
+                            "summary": "Image Linked Successfully",
+                            "value": {
+                                "code": 0,
+                                "status": True,
+                                "message": "Image added to account move successfully!"
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+)
+@router.post(
+    '/client-add-account-move-image',
+    tags=["Client Invoices"],
+    include_in_schema=False
+)
+@log_api_activity("Invoices", "ClientAddAccountMoveImage")
+@login_required
+async def client_add_account_move_image(
+    request: Request,
+    move_id: Optional[int] = None,
+    body: AddAccountMoveImageRequest = Body(...),
+    dictionary: dict = Depends(get_auth_dictionary)
+):
+    """
+        Input Handling:
+            Receives request payload via `AddAccountMoveImageRequest` body containing `move_id`,
+            `base64_data`, `filename`, and `content_type`.
+
+        Authorization & Ownership Validation:
+            Validates client permissions (`is_super_user`, `client_manage_invoices`, `client_create_invoice`, `client_manage_bills`, or `client_create_bill`).
+            Ensures target `account_move` exists and belongs to the authenticated client's `industry_id`.
+
+        Attachment Processing Flow:
+            1. Validate move and client ownership.
+            2. Call `save_attachment` to store file content and get `attachment_id`.
+            3. Update `attachments.move_id = move_id` for `id = attachment_id`.
+            4. If DB update fails, cleanup newly created attachment.
+
+        Response:
+            Returns code=0, status=True, message on success, or error details on failure.
+    """
+    response = {'code': 0, 'status': True}
+
+    if not (
+        dictionary['data'].get('is_super_user')
+        or dictionary['data'].get('client_manage_invoices')
+        or dictionary['data'].get('client_create_invoice')
+        or dictionary['data'].get('client_manage_bills')
+        or dictionary['data'].get('client_create_bill')
+    ):
+        return {
+            'code': 1,
+            'message': 'Access Denied.',
+            'status': False
+        }
+
+    target_move_id = move_id or getattr(body, 'move_id', None)
+    if not target_move_id:
+        payload = dict(request.state.payload or {})
+        target_move_id = payload.get('move_id')
+
+    if not target_move_id:
+        return {'code': 1, 'status': False, 'message': 'move_id is required.'}
+
+    auth_fs_id = dictionary['data'].get('industry_id')
+    is_super = dictionary['data'].get('is_super_user')
+
+    # Step 1: Save attachment file
+    try:
+        from services.attachment_service import save_attachment
+        attachment_id = await save_attachment(
+            base64_file=body.base64_data,
+            filename=body.filename,
+            content_type=body.content_type
+        )
+    except Exception as e:
+        error_logger.error(f"save_attachment failed: {e}")
+        return {'code': 1, 'status': False, 'message': f'Failed to save attachment: {str(e)}'}
+
+    if not attachment_id:
+        return {'code': 1, 'status': False, 'message': 'Failed to save attachment.'}
+
+    # Step 2: Validate move existence, ownership, and link attachment via Stored Procedure
+    sp_payload = {
+        'move_id': target_move_id,
+        'attachment_id': attachment_id,
+        'industry_id': auth_fs_id,
+        'is_super_user': is_super
+    }
+
+    res = await DatabaseHandler.execute_query("CALL public.add_account_move_image($1)", params=[json.dumps(sp_payload)])
+    if res.get('status') and res.get('data') and isinstance(res.get('data'), dict):
+        sp_res = res['data']
+        if sp_res.get('status'):
+            response.update(sp_res)
+        else:
+            # Cleanup newly created attachment if SP returned error
+            try:
+                from services.attachment_service import delete_attachment
+                await delete_attachment(attachment_id)
+            except Exception:
+                pass
+            return sp_res
+    else:
+        # Cleanup newly created attachment if DB query failed
+        try:
+            from services.attachment_service import delete_attachment
+            await delete_attachment(attachment_id)
+        except Exception:
+            pass
+        return {'code': 1, 'status': False, 'message': res.get('message', 'Failed to link attachment to account move.')}
+
+    # Clear relevant cache keys
+    try:
+        if auth_fs_id:
+            move_keys = await cache.keys(f"*account_move_*fs_{auth_fs_id}*")
+            if move_keys:
+                await cache.delete(*move_keys)
+        else:
+            move_keys = await cache.keys("industry_account_move_*")
+            if move_keys:
+                await cache.delete(*move_keys)
+    except Exception:
+        pass
+
+    response['message'] = 'Image added to account move successfully!'
+    return response
+
+
+@router.post(
+    '/client-delete-account-move-image',
+    tags=["Client Invoices"],
+    summary="Delete Image from Account Move (Client)",
+    description="Endpoint for deleting an attached image from an existing account move after validating station and invoice ownership.",
+    responses={
+        200: {
+            "description": "Successful Response",
+            "content": {
+                "application/json": {
+                    "examples": {
+                        "success": {
+                            "summary": "Image Deleted Successfully",
+                            "value": {
+                                "code": 0,
+                                "status": True,
+                                "message": "Image deleted from account move successfully!"
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+)
+@log_api_activity("Invoices", "ClientDeleteAccountMoveImage")
+@login_required
+async def client_delete_account_move_image(
+    request: Request,
+    body: DeleteAccountMoveImageRequest = Body(...),
+    dictionary: dict = Depends(get_auth_dictionary)
+):
+    """
+        Input Handling:
+            Receives `DeleteAccountMoveImageRequest` JSON body containing `move_id` and `attachment_id`.
+
+        Authorization & Ownership Validation:
+            Validates client permissions (`is_super_user`, `client_manage_invoices`,
+            `client_create_invoice`, `client_manage_bills`, or `client_create_bill`).
+            Verifies inside `public.delete_account_move_image` that:
+                1. Target `account_move` exists and belongs to the authenticated user's current `industry_id` (unless `is_super_user`).
+                2. Target `attachments` record exists and is linked to `move_id`.
+
+        Deletion Flow:
+            1. Validate ownership and delete the `attachments` row atomically via `CALL public.delete_account_move_image($1)`.
+            2. Delete the physical file from storage using `storage.delete_file` only after DB deletion succeeds.
+            3. Clear relevant `account_move` Redis cache keys.
+
+        Response:
+            Returns `code=0`, `status=True`, `message` on success, or error details (`code=1`, `status=False`) on failure.
+    """
+    response = {'code': 0, 'status': True}
+
+    if not (
+        dictionary['data'].get('is_super_user')
+        or dictionary['data'].get('client_manage_invoices')
+        or dictionary['data'].get('client_create_invoice')
+        or dictionary['data'].get('client_manage_bills')
+        or dictionary['data'].get('client_create_bill')
+    ):
+        return {
+            'code': 1,
+            'message': 'Access Denied.',
+            'status': False
+        }
+
+    auth_fs_id = dictionary['data'].get('industry_id')
+    is_super = bool(dictionary['data'].get('is_super_user'))
+
+    sp_payload = {
+        'move_id': body.move_id,
+        'attachment_id': body.attachment_id,
+        'industry_id': auth_fs_id,
+        'is_super_user': is_super
+    }
+
+    res = await DatabaseHandler.execute_query(
+        "CALL public.delete_account_move_image($1)",
+        params=[json.dumps(sp_payload)]
+    )
+    if res.get('status') and res.get('data') and isinstance(res.get('data'), dict):
+        sp_res = dict(res['data'])
+        deleted_file_path = sp_res.pop('file_path', None)
+        if sp_res.get('status'):
+            if deleted_file_path:
+                try:
+                    from services.attachment_service import storage
+                    await storage.delete_file(deleted_file_path)
+                except Exception as e:
+                    error_logger.error(f"Failed to delete attachment file '{deleted_file_path}' from storage: {e}")
+            response.update(sp_res)
+        else:
+            return sp_res
+    else:
+        return {
+            'code': 1,
+            'status': False,
+            'message': res.get('message', 'Failed to delete attachment from account move.')
+        }
+
+    # Clear relevant cache keys
+    try:
+        if auth_fs_id:
+            move_keys = await cache.keys(f"*account_move_*fs_{auth_fs_id}*")
+            if move_keys:
+                await cache.delete(*move_keys)
+        else:
+            move_keys = await cache.keys("industry_account_move_*")
+            if move_keys:
+                await cache.delete(*move_keys)
+    except Exception:
+        pass
+
+    return response
+
 
 @router.post(
     '/get-account-move-split-form',
@@ -1120,6 +3276,7 @@ async def get_account_move_split_form(
     else:
         response.update({'code': 1, 'status': False, 'message': res.get('message', 'Record not found.')})
     return response
+
 
 @router.post(
     '/split-account-move',
@@ -1189,6 +3346,7 @@ async def split_account_move(
         response.update({'code': 1, 'status': False, 'message': res.get('message', 'Operation failed.')})
     return response
 
+
 @router.post(
     '/create-account-journal-entry',
     tags=["Journal Entries"],
@@ -1224,6 +3382,58 @@ async def create_admin_direct_journal_entry(
         except Exception:
             pass
     return data
+
+
+@router.post(
+    '/create-client-account-journal-entry',
+    tags=["Client Journal Entries"],
+    summary="Create Direct Journal Entry (Client)",
+    description="Creates a Direct Journal Entry draft for the authenticated fuel station.",
+)
+@log_api_activity("Journal Entries", "CreateClientDirectJournalEntry")
+@login_required
+async def create_client_direct_journal_entry(
+    request: Request,
+    body: CreateClientDirectJournalEntryRequest = Body(...),
+    dictionary: dict = Depends(get_auth_dictionary),
+):
+    user_data = dictionary.get('data') or {}
+    if not (
+        user_data.get('is_super_user')
+        or user_data.get('client_manage_invoices')
+        or user_data.get('client_manage_bills')
+        or user_data.get('client_manage_debit_invoice')
+    ):
+        return {'code': 1, 'status': False, 'message': 'Access Denied.'}
+
+    industry_id = user_data.get('industry_id')
+    if not industry_id:
+        return {'code': 1, 'status': False, 'message': 'Authenticated Industry context is required.'}
+
+    payload = body.model_dump(mode='json')
+    payload.update({
+        'access_scope': 'client',
+        'industry_id': industry_id,
+        'filler_id': user_data.get('user_id') or user_data.get('id'),
+    })
+    res = await DatabaseHandler.execute_query(
+        "CALL public.create_journal_entry($1)",
+        params=[json.dumps(payload)],
+    )
+    if not res.get('status'):
+        return {'code': 1, 'status': False, 'message': res.get('message', 'Unable to create Journal Entry.')}
+    data = res.get('data')
+    if not isinstance(data, dict):
+        return {'code': 1, 'status': False, 'message': 'Unable to create Journal Entry.'}
+    if data.get('status'):
+        try:
+            keys = await cache.keys(f"*account_move_*fs_{industry_id}*")
+            if keys:
+                await cache.delete(*keys)
+        except Exception:
+            pass
+    return data
+
 
 @router.post(
     '/confirm-account-journal-entry',
@@ -1261,6 +3471,59 @@ async def confirm_admin_journal_entry(
             pass
     return data
 
+
+@router.post(
+    '/confirm-client-account-journal-entry',
+    tags=["Client Journal Entries"],
+    summary="Confirm Journal Entry (Client)",
+    description="Confirms a balanced Journal Entry belonging to the authenticated fuel station.",
+)
+@log_api_activity("Journal Entries", "ConfirmClientJournalEntry")
+@login_required
+async def confirm_client_journal_entry(
+    request: Request,
+    body: ConfirmAccountJounralRequest = Body(...),
+    dictionary: dict = Depends(get_auth_dictionary),
+):
+    user_data = dictionary.get('data') or {}
+    if not (
+        user_data.get('is_super_user')
+        or user_data.get('client_manage_invoices')
+        or user_data.get('client_manage_bills')
+        or user_data.get('client_manage_debit_invoice')
+    ):
+        return {'code': 1, 'status': False, 'message': 'Access Denied.'}
+
+    industry_id = user_data.get('industry_id')
+    if not industry_id:
+        return {'code': 1, 'status': False, 'message': 'Authenticated Industry context is required.'}
+
+    request_data = request.state.payload or {}
+    move_id = request_data.get('move_id') or request_data.get('id') or body.id
+    payload = {
+        'move_id': move_id,
+        'access_scope': 'client',
+        'industry_id': industry_id,
+    }
+    res = await DatabaseHandler.execute_query(
+        "CALL public.confirm_journal_entry($1)",
+        params=[json.dumps(payload)],
+    )
+    if not res.get('status') or not isinstance(res.get('data'), dict):
+        return {'code': 1, 'status': False, 'message': res.get('message', 'Unable to confirm Journal Entry.')}
+    data = res['data']
+    if data.get('status'):
+        try:
+            keys = await cache.keys(f"*account_move_*fs_{industry_id}*")
+            keys += await cache.keys(f"*account_payment_*fs_{industry_id}*")
+            if keys:
+                await cache.delete(*keys)
+        except Exception:
+            pass
+    return data
+
+
+
 @router.post(
     '/draft-account-journal-entry',
     tags=["Journal Entries"],
@@ -1295,6 +3558,60 @@ async def draft_admin_journal_entry(
         except Exception:
             pass
     return data
+
+
+@router.post(
+    '/draft-client-account-journal-entry',
+    tags=["Client Journal Entries"],
+    summary="Draft Journal Entry (Client)",
+    description="Return a confirmed Direct Journal Entry belonging to the authenticated fuel station to Draft.",
+)
+@log_api_activity("Journal Entries", "DraftClientJournalEntry")
+@login_required
+async def draft_client_journal_entry(
+    request: Request,
+    body: DraftAccountJournalEntryRequest = Body(...),
+    dictionary: dict = Depends(get_auth_dictionary),
+):
+    user_data = dictionary.get('data') or {}
+    is_super_user = bool(user_data.get('is_super_user'))
+    industry_id = user_data.get('industry_id')
+    if not industry_id and not is_super_user:
+        return {'code': 1, 'status': False, 'message': 'Authenticated Industry context is required.'}
+
+    if not (
+        is_super_user
+        or user_data.get('client_manage_invoices')
+        or user_data.get('client_manage_bills')
+        or user_data.get('client_manage_debit_invoice')
+    ):
+        return {'code': 1, 'status': False, 'message': 'Access Denied.'}
+
+    payload = {
+        'move_id': body.move_id,
+        'access_scope': 'client',
+        'industry_id': industry_id,
+        'is_super_user': is_super_user,
+    }
+    res = await DatabaseHandler.execute_query(
+        "CALL public.draft_journal_entry($1)",
+        params=[json.dumps(payload)],
+    )
+    if not res.get('status') or not isinstance(res.get('data'), dict):
+        return {'code': 1, 'status': False, 'message': res.get('message', 'Unable to draft Journal Entry.')}
+
+    data = res['data']
+    if data.get('status'):
+        try:
+            keys = await cache.keys(f"*account_move_*fs_{industry_id}*") if industry_id else await cache.keys('industry_account_move_*')
+            payment_keys = await cache.keys(f"*account_payment_*fs_{industry_id}*") if industry_id else await cache.keys('industry_account_payment_*')
+            keys += payment_keys
+            if keys:
+                await cache.delete(*keys)
+        except Exception:
+            pass
+    return data
+
 
 @router.post(
     '/update-account-journal-entry',
@@ -1331,6 +3648,56 @@ async def update_admin_direct_journal_entry(
             pass
     return data
 
+
+@router.post(
+    '/update-client-account-journal-entry',
+    tags=["Client Journal Entries"],
+    summary="Update Direct Journal Entry (Client)",
+    description="Updates editable header fields and journal items on a Draft Direct Journal Entry belonging to the authenticated fuel station.",
+)
+@log_api_activity("Journal Entries", "UpdateClientDirectJournalEntry")
+@login_required
+async def update_client_direct_journal_entry(
+    request: Request,
+    body: UpdateDirectJournalEntryRequest = Body(...),
+    dictionary: dict = Depends(get_auth_dictionary),
+):
+    user_data = dictionary.get('data') or {}
+    if not (
+        user_data.get('is_super_user')
+        or user_data.get('client_manage_invoices')
+        or user_data.get('client_manage_bills')
+        or user_data.get('client_manage_debit_invoice')
+    ):
+        return {'code': 1, 'status': False, 'message': 'Access Denied.'}
+
+    industry_id = user_data.get('industry_id')
+    if not industry_id:
+        return {'code': 1, 'status': False, 'message': 'Authenticated Industry context is required.'}
+
+    payload = body.model_dump(mode='json', exclude_unset=True)
+    payload.update({
+        'access_scope': 'client',
+        'industry_id': industry_id,
+    })
+    res = await DatabaseHandler.execute_query(
+        "CALL public.update_journal_entry($1)",
+        params=[json.dumps(payload)],
+    )
+    if not res.get('status') or not isinstance(res.get('data'), dict):
+        return {'code': 1, 'status': False, 'message': res.get('message', 'Unable to update Journal Entry.')}
+
+    data = res['data']
+    if data.get('status'):
+        try:
+            keys = await cache.keys(f"*account_move_*fs_{industry_id}*")
+            if keys:
+                await cache.delete(*keys)
+        except Exception:
+            pass
+    return data
+
+
 @router.get(
     '/delete-account-journal-entry/{rec_id}',
     tags=["Journal Entries"],
@@ -1364,6 +3731,57 @@ async def delete_admin_direct_journal_entry(
         except Exception:
             pass
     return data
+
+
+@router.get(
+    '/delete-client-account-journal-entry/{rec_id}',
+    tags=["Client Journal Entries"],
+    summary="Delete Draft Direct Journal Entry (Client)",
+    description="Deletes a Draft Direct Journal Entry belonging to the authenticated fuel station.",
+)
+@log_api_activity("Journal Entries", "DeleteClientDirectJournalEntry")
+@login_required
+async def delete_client_direct_journal_entry(
+    request: Request,
+    rec_id: int,
+    dictionary: dict = Depends(get_auth_dictionary),
+):
+    user_data = dictionary.get('data') or {}
+    if not (
+        user_data.get('is_super_user')
+        or user_data.get('client_manage_invoices')
+        or user_data.get('client_manage_bills')
+        or user_data.get('client_manage_debit_invoice')
+    ):
+        return {'code': 1, 'status': False, 'message': 'Access Denied.'}
+
+    industry_id = user_data.get('industry_id')
+    if not industry_id:
+        return {'code': 1, 'status': False, 'message': 'Authenticated Industry context is required.'}
+
+    payload = {
+        'move_id': rec_id,
+        'access_scope': 'client',
+        'industry_id': industry_id,
+    }
+    res = await DatabaseHandler.execute_query(
+        "CALL public.delete_journal_entry($1)",
+        params=[json.dumps(payload)],
+    )
+    if not res.get('status') or not isinstance(res.get('data'), dict):
+        return {'code': 1, 'status': False, 'message': res.get('message', 'Unable to delete Journal Entry.')}
+
+    data = res['data']
+    if data.get('status'):
+        try:
+            keys = await cache.keys(f"*account_move_*fs_{industry_id}*")
+            if keys:
+                await cache.delete(*keys)
+        except Exception:
+            pass
+    return data
+
+
 
 @router.post(
     "/create-internal-transfer-move",
@@ -1450,6 +3868,7 @@ async def create_internal_transfer_move(
 
     return response
 
+
 @router.get(
     "/get-internal-transfer-form/{rec_id}",
     tags=["Internal Transfers"],
@@ -1533,6 +3952,7 @@ async def get_internal_transfer_form(
         response.update({'code': 1, 'status': False, 'message': res.get('message', 'Record not found.')})
 
     return response
+
 
 @router.post(
     '/get-internal-transfer-list',
@@ -1625,6 +4045,7 @@ async def get_internal_transfer_list(
 
     return response
 
+
 @router.post(
     '/update-internal-transfer-move',
     response_description="Update Internal Transfer Move",
@@ -1701,6 +4122,7 @@ async def update_internal_transfer_move(
 
     return response
 
+
 @router.get(
     '/delete-internal-transfer-move/{rec_id}',
     response_description="Delete Internal Transfer Move",
@@ -1772,7 +4194,13 @@ async def delete_internal_transfer_move(
 
     return response
 
+
+# =====================================================================
+# UNIFIED ACCOUNT MOVE PDF GENERATION SERVICE (INVOICE, BILL, LEDGER)
+# =====================================================================
+
 _dejavu_registered = False
+
 
 def _ensure_dejavu_font() -> bool:
     global _dejavu_registered
@@ -1815,10 +4243,12 @@ def _ensure_dejavu_font() -> bool:
                 error_logger.warning("Could not register DejaVuSans font %s: %s", fp, str(ex))
     return False
 
+
 try:
     _ensure_dejavu_font()
 except Exception as _ex:
     error_logger.warning("Error initializing fonts: %s", str(_ex))
+
 
 def _generate_curved_header_png(theme_hex: str, curve_end_x: int, curve_start_x: int) -> str:
     """
@@ -1875,6 +4305,7 @@ def _generate_curved_header_png(theme_hex: str, curve_end_x: int, curve_start_x:
     b64 = base64.b64encode(buf.getvalue()).decode("ascii")
     return f"data:image/png;base64,{b64}"
 
+
 def _find_chrome_executable() -> Optional[str]:
     candidates = [
         "google-chrome",
@@ -1892,6 +4323,7 @@ def _find_chrome_executable() -> Optional[str]:
         if p and os.path.isfile(p):
             return p
     return None
+
 
 async def _render_pdf_with_chrome(html_content: str) -> bytes:
     chrome_bin = _find_chrome_executable()
@@ -1964,6 +4396,7 @@ async def _render_pdf_with_chrome(html_content: str) -> bytes:
 
         return _stamp_page_numbers_pypdf(pdf_bytes)
 
+
 def _stamp_page_numbers_pypdf(pdf_bytes: bytes) -> bytes:
     try:
         import io
@@ -2005,6 +4438,7 @@ def _stamp_page_numbers_pypdf(pdf_bytes: bytes) -> bytes:
         error_logger.warning("Error stamping page numbers: %s", str(ex))
         return pdf_bytes
 
+
 def _render_pdf_with_weasyprint(html_content: str) -> bytes:
     """
     Renders pure HTML5 + CSS + SVG to PDF using WeasyPrint.
@@ -2033,6 +4467,7 @@ def _render_pdf_with_weasyprint(html_content: str) -> bytes:
         return _stamp_page_numbers_pypdf(raw_bytes)
     except Exception as e:
         raise RuntimeError(f"WeasyPrint PDF rendering failed: {str(e)}") from e
+
 
 class AccountMovePdfService:
     """
@@ -2130,8 +4565,8 @@ class AccountMovePdfService:
                               mu.is_fuel_customer, mu.is_fuel_vendor,
                               c.name AS city_name, s.name AS state_name
                        FROM public.mobile_users mu
-                       LEFT JOIN public.industry_city_master c ON c.id = mu.city_id
-                       LEFT JOIN public.industry_state_master s ON s.id = mu.state_id
+                       LEFT JOIN public.city_master c ON c.id = mu.city_id
+                       LEFT JOIN public.state_master s ON s.id = mu.state_id
                        WHERE mu.id = $1 LIMIT 1;""",
                     params=[int(effective_partner_id)]
                 )
@@ -2168,12 +4603,12 @@ class AccountMovePdfService:
                               cm_rep.name AS rep_city_name, sm_rep.name AS rep_state_name, cn_rep.name AS rep_country_name,
                               att_rep.file_path AS rep_logo_path
                        FROM public.industry fs
-                       LEFT JOIN public.industry_city_master c ON c.id = fs.city_id
-                       LEFT JOIN public.industry_state_master s ON s.id = fs.state_id
+                       LEFT JOIN public.city_master c ON c.id = fs.city_id
+                       LEFT JOIN public.state_master s ON s.id = fs.state_id
                        LEFT JOIN public.attachments att_rep ON att_rep.id = fs.reporting_logo_id
-                       LEFT JOIN public.industry_city_master cm_rep ON cm_rep.id = fs.reporting_city_id
-                       LEFT JOIN public.industry_state_master sm_rep ON sm_rep.id = fs.reporting_state_id
-                       LEFT JOIN public.industry_country_master cn_rep ON cn_rep.id = fs.reporting_country_id
+                       LEFT JOIN public.city_master cm_rep ON cm_rep.id = fs.reporting_city_id
+                       LEFT JOIN public.state_master sm_rep ON sm_rep.id = fs.reporting_state_id
+                       LEFT JOIN public.country_master cn_rep ON cn_rep.id = fs.reporting_country_id
                        WHERE fs.id = $1 LIMIT 1;""",
                     params=[int(effective_station_id)]
                 )
@@ -2189,7 +4624,7 @@ class AccountMovePdfService:
                             inv_data["reporting_gst_number"] = fr.get("reporting_gst_number") or ""
                             inv_data["reporting_vat_number"] = fr.get("reporting_vat_number") or ""
                             inv_data["reporting_cin_number"] = fr.get("reporting_cin_number") or ""
-                            inv_data["reporting_theme_color"] = fr.get("reporting_theme_color") or fr.get("theme_color") or "#094E90"
+                            inv_data["reporting_theme_color"] = fr.get("reporting_theme_color") or fr.get("theme_color") or "#063bea"
                             inv_data["reporting_street"] = fr.get("reporting_street") or ""
                             inv_data["reporting_city_name"] = fr.get("rep_city_name") or ""
                             inv_data["reporting_state_name"] = fr.get("rep_state_name") or ""
@@ -2202,7 +4637,7 @@ class AccountMovePdfService:
                             inv_data["reporting_street"] = fr.get("street")
                             inv_data["reporting_city_name"] = fr.get("city_name")
                             inv_data["reporting_state_name"] = fr.get("state_name")
-                            inv_data["reporting_theme_color"] = fr.get("theme_color") or "#094E90"
+                            inv_data["reporting_theme_color"] = fr.get("theme_color") or "#063bea"
                             inv_data["industry_mobile"] = fr.get("mobile")
                             inv_data["industry_email"] = fr.get("email")
             except Exception as e:
@@ -2430,9 +4865,9 @@ class AccountMovePdfService:
         """
         station_name = data.get("industry_name") or "Nexora ERP"
         company_name = str(data.get("reporting_company_name") or station_name).strip()
-        theme_color = str(data.get("reporting_theme_color") or "#094E90").strip()
+        theme_color = str(data.get("reporting_theme_color") or "#063bea").strip()
         if not re.match(r"^#[0-9A-Fa-f]{6}$", theme_color):
-            theme_color = "#094E90"
+            theme_color = "#063bea"
         label_color = "#0f172a"
         value_color = "#212529"
         table_header_color = "#ffffff"
@@ -3300,12 +5735,12 @@ class AccountMovePdfService:
         table_header_text_color = "#ffffff"
         table_header_color = "#ffffff"
         if apply_reporting_colors:
-            configured_theme_color = str(data.get("reporting_theme_color") or "#094E90").strip()
+            configured_theme_color = str(data.get("reporting_theme_color") or "#063bea").strip()
             configured_label_color = str(data.get("reporting_label_color") or "").strip()
             configured_value_color = str(data.get("reporting_value_color") or "").strip()
             configured_table_header_color = str(data.get("reporting_table_header_color") or "").strip()
             if not re.match(r"^#[0-9A-Fa-f]{6}$", configured_theme_color):
-                configured_theme_color = "#094E90"
+                configured_theme_color = "#063bea"
             theme_color = configured_theme_color
             if re.match(r"^#[0-9A-Fa-f]{6}$", configured_label_color):
                 label_color = configured_label_color
@@ -3562,9 +5997,9 @@ class AccountMovePdfService:
                 table_header_color = configured_table_header_color
         header_bg_color = "rgba(241, 118, 4, 0.08)"
         if apply_reporting_colors:
-            configured_theme_color = str(move_data.get("reporting_theme_color") or "#094E90").strip()
+            configured_theme_color = str(move_data.get("reporting_theme_color") or "#063bea").strip()
             if not re.match(r"^#[0-9A-Fa-f]{6}$", configured_theme_color):
-                configured_theme_color = "#094E90"
+                configured_theme_color = "#063bea"
             theme_color = configured_theme_color
             theme_rgb = tuple(int(configured_theme_color[index:index + 2], 16) for index in (1, 3, 5))
             header_bg_color = f"rgba({theme_rgb[0]}, {theme_rgb[1]}, {theme_rgb[2]}, 0.08)"
@@ -3851,9 +6286,9 @@ class AccountMovePdfService:
 
         station_name = data.get("industry_name") or "Nexora ERP"
         company_name = str(data.get("reporting_company_name") or station_name).strip()
-        theme_color = str(data.get("reporting_theme_color") or "#094E90").strip()
+        theme_color = str(data.get("reporting_theme_color") or "#063bea").strip()
         if not re.match(r"^#[0-9A-Fa-f]{6}$", theme_color):
-            theme_color = "#094E90"
+            theme_color = "#063bea"
 
         logo_url = data.get("reporting_logo_url") or None
 
@@ -3883,7 +6318,7 @@ class AccountMovePdfService:
             tax_lines.append(f"VAT: {vat_val}")
         if cin_val:
             tax_lines.append(f"CIN: {cin_val}")
-        company_address_html = "".join(f'<div style="font-size: 10px; color: #475569; line-height: 1.35;">{l}</div>' for l in company_lines[1:])
+        company_address_html = "".join(f'<div style="font-size: 10px; color: #475569; line-height: 1.35;">{html_escape(line)}</div>' for line in company_address_lines + tax_lines)
 
         move_type = str(data.get("type") or "Invoice").strip().title()
         if move_type not in ("Invoice", "Bill"):
@@ -4126,9 +6561,9 @@ class AccountMovePdfService:
         inv_data = data.get("invoice_data") or {}
         station_name = inv_data.get("industry_name") or "Nexora ERP"
         company_name = str(inv_data.get("reporting_company_name") or station_name).strip()
-        theme_color = str(inv_data.get("reporting_theme_color") or "#094E90").strip()
+        theme_color = str(inv_data.get("reporting_theme_color") or "#063bea").strip()
         if not re.match(r"^#[0-9A-Fa-f]{6}$", theme_color):
-            theme_color = "#094E90"
+            theme_color = "#063bea"
         label_color = str(inv_data.get("reporting_label_color") or "#0f172a").strip()
         if not re.match(r"^#[0-9A-Fa-f]{6}$", label_color):
             label_color = "#0f172a"
@@ -5037,9 +7472,9 @@ class AccountMovePdfService:
                 error_logger.exception("Failed to load branding for overdue statement PDF.")
                 reporting = {}
         reporting = reporting if isinstance(reporting, dict) else {}
-        table_total_bg = str(reporting.get("reporting_theme_color") or "#094E90")
+        table_total_bg = str(reporting.get("reporting_theme_color") or "#063bea")
         if not re.fullmatch(r"#[0-9A-Fa-f]{6}", table_total_bg):
-            table_total_bg = "#094E90"
+            table_total_bg = "#063bea"
         table_total_fg = str(reporting.get("reporting_table_header_color") or "#ffffff")
         if not re.fullmatch(r"#[0-9A-Fa-f]{6}", table_total_fg):
             table_total_fg = "#ffffff"
@@ -5152,9 +7587,9 @@ class AccountMovePdfService:
         inv_data = data.get("invoice_data") or {}
         station_name = inv_data.get("industry_name") or "Nexora ERP"
         company_name = str(inv_data.get("reporting_company_name") or station_name).strip()
-        theme_color = str(inv_data.get("reporting_theme_color") or "#094E90").strip()
+        theme_color = str(inv_data.get("reporting_theme_color") or "#063bea").strip()
         if not re.match(r"^#[0-9A-Fa-f]{6}$", theme_color):
-            theme_color = "#094E90"
+            theme_color = "#063bea"
 
         logo_url = inv_data.get("reporting_logo_url") or None
 
@@ -5749,9 +8184,9 @@ class AccountMovePdfService:
             """SELECT mu.id, mu.name, mu.street, mu.email, mu.mobile_number,
                       c.name AS city_name, s.name AS state_name, cn.name AS country_name
                FROM public.mobile_users mu
-               LEFT JOIN public.industry_city_master c ON c.id = mu.city_id
-               LEFT JOIN public.industry_state_master s ON s.id = mu.state_id
-               LEFT JOIN public.industry_country_master cn ON cn.id = mu.country_id
+               LEFT JOIN public.city_master c ON c.id = mu.city_id
+               LEFT JOIN public.state_master s ON s.id = mu.state_id
+               LEFT JOIN public.country_master cn ON cn.id = mu.country_id
                WHERE mu.id = $1 LIMIT 1;""",
             params=[partner_id],
         )
@@ -5846,6 +8281,7 @@ class AccountMovePdfService:
     generate_invoice_pdf_bytes = generate_account_move_pdf_bytes
     get_invoice_data = get_move_data
 
+
 async def _get_partner_ledger_preview_move(move_id: int, auth_data: dict, is_admin: bool = False) -> tuple[Optional[dict], int]:
     """Fetch an accessible move header through the dedicated PostgreSQL procedure."""
     payload = {
@@ -5872,6 +8308,7 @@ async def _get_partner_ledger_preview_move(move_id: int, auth_data: dict, is_adm
     if access_status == 200 and isinstance(move_row, dict):
         return move_row, 200
     return None, access_status if access_status in {400, 403, 404} else 500
+
 
 async def _generate_partner_ledger_transaction_preview(
     move_id: int,
@@ -6102,6 +8539,32 @@ async def _generate_partner_ledger_transaction_preview(
             'data': None,
         })
 
+
+@router.post(
+    '/preview-client-partner-ledger-transaction',
+    tags=["Tax Reports"],
+    summary="Preview Partner Ledger Invoice, Bill, Payment, or Journal Entry",
+    description="Returns the matching HTML preview for an authorized Partner Ledger transaction.",
+)
+@log_api_activity("PartnerLedger", "PreviewTransaction")
+@login_required
+async def preview_client_partner_ledger_transaction(
+    request: Request,
+    body: PartnerLedgerTransactionPreviewRequest = Body(...),
+    dictionary: dict = Depends(get_auth_dictionary),
+):
+    auth_data = dictionary.get('data') or {}
+    if not (auth_data.get('is_super_user') or auth_data.get('client_manage_partner_ledger')):
+        return JSONResponse(status_code=403, content={
+            'success': False, 'message': 'Access denied.', 'data': None,
+        })
+    return await _generate_partner_ledger_transaction_preview(
+        body.move_id,
+        auth_data,
+        apply_reporting_colors=True,
+    )
+
+
 @router.post(
     '/preview-admin-partner-ledger-transaction',
     tags=["Tax Reports"],
@@ -6117,6 +8580,7 @@ async def preview_admin_partner_ledger_transaction(
 ):
     auth_data = dictionary.get('data') or dictionary
     return await _generate_partner_ledger_transaction_preview(body.move_id, auth_data, is_admin=True)
+
 
 async def _generate_partner_ledger_transaction_pdf(
     move_id: int,
@@ -6307,6 +8771,28 @@ async def _generate_partner_ledger_transaction_pdf(
             'data': None,
         })
 
+
+@router.post(
+    '/download-client-partner-ledger-transaction',
+    tags=["Tax Reports"],
+    summary="Download Partner Ledger Transaction PDF",
+    description="Generates and downloads the matching PDF for an authorized Partner Ledger transaction.",
+)
+@log_api_activity("PartnerLedger", "DownloadTransaction")
+@login_required
+async def download_client_partner_ledger_transaction(
+    request: Request,
+    body: PartnerLedgerTransactionPreviewRequest = Body(...),
+    dictionary: dict = Depends(get_auth_dictionary),
+):
+    auth_data = dictionary.get('data') or {}
+    if not (auth_data.get('is_super_user') or auth_data.get('client_manage_partner_ledger')):
+        return JSONResponse(status_code=403, content={
+            'success': False, 'message': 'Access denied.', 'data': None,
+        })
+    return await _generate_partner_ledger_transaction_pdf(body.move_id, auth_data)
+
+
 @router.post(
     '/download-admin-partner-ledger-transaction',
     tags=["Tax Reports"],
@@ -6322,6 +8808,7 @@ async def download_admin_partner_ledger_transaction(
 ):
     auth_data = dictionary.get('data') or dictionary
     return await _generate_partner_ledger_transaction_pdf(body.move_id, auth_data, is_admin=True)
+
 
 @router.post(
     '/print-account-move-pdf',
@@ -6370,6 +8857,7 @@ async def print_account_move_pdf(
             status_code=500,
         )
 
+
 @router.post(
     '/print-payment-pdf',
     tags=["Payments"],
@@ -6415,6 +8903,7 @@ async def print_payment_pdf(
             status_code=500,
         )
 
+
 @router.post(
     '/print-admin-payment-pdf',
     tags=["Payments"],
@@ -6452,6 +8941,7 @@ async def print_admin_payment_pdf(
             status_code=500,
         )
 
+
 @router.post(
     '/print-admin-account-move-pdf',
     tags=["Invoices"],
@@ -6485,6 +8975,7 @@ async def print_admin_account_move_pdf(
             media_type="application/json",
             status_code=500,
         )
+
 
 @router.post(
     '/print-partner-ledger-pdf',
@@ -6541,6 +9032,7 @@ async def print_partner_ledger_pdf(
             media_type="application/json",
             status_code=500,
         )
+
 
 @router.post(
     '/print-partner-ledger-report',
@@ -6657,6 +9149,7 @@ async def print_partner_ledger_report(
         error_logger.exception('Failed to generate filtered Partner Ledger PDF for partner_id=%s', body.partner_id)
         return JSONResponse(status_code=500, content={'code': 1, 'status': False, 'message': str(e)})
 
+
 @router.post(
     '/print-admin-partner-ledger-report',
     tags=["Invoices"],
@@ -6721,10 +9214,19 @@ async def print_admin_partner_ledger_report(
         error_logger.exception('Failed to generate admin Partner Ledger PDF for partner_id=%s', body.partner_id)
         return JSONResponse(status_code=500, content={'code': 1, 'status': False, 'message': str(exc)})
 
+
+
+
+# ---------------------------------------------------------------------------
+# Invoice / Bill line CSV export (admin + client)
+# ---------------------------------------------------------------------------
+
 _ACCOUNT_MOVE_EXPORT_MAX_IDS = 20000
+
 
 def _csv_quote(text: str) -> str:
     return '"' + str(text).replace('"', '""') + '"'
+
 
 def _csv_text(value) -> str:
     """Quote a text cell and neutralise spreadsheet formula injection."""
@@ -6732,6 +9234,7 @@ def _csv_text(value) -> str:
     if text[:1] in ('=', '+', '-', '@'):
         text = "'" + text
     return _csv_quote(text)
+
 
 def _csv_number(value, places: int = 2, trim: bool = False) -> str:
     try:
@@ -6742,6 +9245,7 @@ def _csv_number(value, places: int = 2, trim: bool = False) -> str:
     if trim and '.' in text:
         text = text.rstrip('0').rstrip('.')
     return _csv_quote(text if text not in ('', '-0', '-') else '0')
+
 
 def _account_move_export_csv(rows: List[dict], is_bill: bool) -> bytes:
     """Render exported invoice/bill lines as a UTF-8 (BOM) CSV document."""
@@ -6769,6 +9273,7 @@ def _account_move_export_csv(rows: List[dict], is_bill: bool) -> bytes:
             _csv_text(row.get('payment_status')),
         )))
     return ('\ufeff' + '\r\n'.join(lines) + '\r\n').encode('utf-8')
+
 
 async def _export_account_move_lines(body: dict, dictionary: dict, is_admin: bool):
     """Shared implementation of the admin/client invoice and bill line CSV export."""
@@ -6846,6 +9351,7 @@ async def _export_account_move_lines(body: dict, dictionary: dict, is_admin: boo
         headers={'Content-Disposition': 'attachment; filename="' + file_name + '"'},
     )
 
+
 @router.post(
     '/export-admin-account-move-lines',
     tags=["Invoices"],
@@ -6877,3 +9383,37 @@ async def export_admin_account_move_lines(
             Lets the customer invoice and vendor bill lists export their lines in one file.
     """
     return await _export_account_move_lines(body, dictionary, is_admin=True)
+
+
+@router.post(
+    '/export-client-account-move-lines',
+    tags=["Client Invoices"],
+    summary="Export Client Invoice / Bill Lines as CSV",
+    description="Streams a denormalised CSV of every line of the selected client invoices or bills, scoped to the logged-in fuel station.",
+    responses={200: {"description": "CSV attachment", "content": {"text/csv": {}}}},
+)
+@log_api_activity("Invoices", "ExportClientAccountMoveLines")
+@login_required
+async def export_client_account_move_lines(
+    request: Request,
+    body: dict = Body(default={}),
+    dictionary: dict = Depends(get_auth_dictionary),
+):
+    """
+        Input Handling:
+            Receives `ids` (list of account move ids) and optional `document_type` (`invoice` or `bill`).
+
+        Authentication & Authorization:
+            Client endpoint (`@login_required`); the fuel station id comes from the auth token and the
+            stored procedure rejects any document that does not belong to that station.
+
+        Database Integration:
+            Calls stored procedure `public.get_account_move_line_export($1)`.
+
+        Response Handling:
+            Returns the CSV file as an attachment; JSON errors for invalid or foreign document ids.
+
+        Purpose:
+            Lets the client invoice and vendor bill lists export their lines in one file.
+    """
+    return await _export_account_move_lines(body, dictionary, is_admin=False)

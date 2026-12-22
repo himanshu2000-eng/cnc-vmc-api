@@ -39,7 +39,12 @@ allowed_extensions = []
 
 # Local storage settings
 filestore_path = os.getenv("FILESTORE_PATH", "Attachments")
-filestore_url = os.getenv("FILESTORE_URL", "")
+filestore_url = os.getenv("FILESTORE_URL", "/api/attachments/")
+R2_ACCOUNT_ID = os.getenv("R2_ACCOUNT_ID", "")
+R2_BUCKET = os.getenv("R2_BUCKET", "")
+R2_ACCESS_KEY_ID = os.getenv("R2_ACCESS_KEY_ID", "")
+R2_SECRET_ACCESS_KEY = os.getenv("R2_SECRET_ACCESS_KEY", "")
+R2_ENDPOINT_URL = os.getenv("R2_ENDPOINT_URL", "")
 
 # S3 settings (used when STORAGE_TYPE='s3')
 AWS_S3_BUCKET = os.getenv("AWS_S3_BUCKET", "")
@@ -94,6 +99,8 @@ allow_headers = ["*"]
 
 
 # Mail Configuration
+TEST_TO_EMAIL = ""
+
 class MailConfig:
     MAIL_SERVER = os.getenv("MAIL_SERVER", "")
     MAIL_PORT = int(os.getenv("MAIL_PORT", "587"))

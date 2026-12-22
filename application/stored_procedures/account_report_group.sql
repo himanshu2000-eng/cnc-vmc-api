@@ -121,7 +121,7 @@ WHERE aa.code = v.code
 
 -- ----------------------------------------------------------------------------
 -- Propagate the default report group to every scoped copy of a default account
--- (fuel-station / customer / template rows) that still has no explicit
+-- (industry / customer / template rows) that still has no explicit
 -- classification. Balance-sheet classification is metadata driven
 -- (account_type.code + account_account.report_group), so a scoped copy without
 -- report_group would otherwise fall back to the type default group and land in

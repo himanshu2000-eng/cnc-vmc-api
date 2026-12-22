@@ -1,24 +1,20 @@
 from fastapi import APIRouter, Depends, Request
-
 from sqlalchemy import Column, String, Integer
-
 from application import Base
-
 from application.models.mobile_users import get_auth_dictionary, login_required
-
 from services.db_service import DatabaseHandler
-
 from services.log_service import log_api_activity
-
 import json
 
 router = APIRouter()
+
 
 class account_tax_type(Base):
     __tablename__ = 'account_tax_type'
 
     id = Column(Integer, primary_key=True)
     name = Column(String, nullable=True)
+
 
 @router.get(
     '/get-tax-type-dropdown',

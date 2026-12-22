@@ -56,7 +56,7 @@ class industry_country_master(Base):
                                          "code": 1,
                                          "status": False
                                      }
-                                 }                            
+                                 }
                              }
                          }
                      }
@@ -77,7 +77,7 @@ async def get_industry_country_master_list(
             Records activity log via `@log_api_activity("IndustryCountryMaster", "GetList")`.
 
         Database Integration:
-            Invokes stored procedure `CALL public.get_industry_country_master_list($1)` 
+            Invokes stored procedure `CALL public.get_industry_country_master_list($1)`
             passing serialized JSON payload.
 
         Response Processing:
@@ -99,7 +99,7 @@ async def get_industry_country_master_list(
             'status': True
         }
 
- 
+
     page = body.page or 1
     limit = body.limit or 80
     redis_cache_records_limit = ProjectConfig.get("redis_cache_records_limit", 0)
@@ -167,7 +167,7 @@ async def create_industry_country_master(
             Records activity log via `@log_api_activity("IndustryCountryMaster", "Create")`.
 
         Database Integration:
-            Invokes stored procedure `CALL public.create_industry_country_master($1)` 
+            Invokes stored procedure `CALL public.create_industry_country_master($1)`
             passing serialized JSON payload.
 
         Response:
@@ -243,14 +243,14 @@ async def update_industry_country_master(
 ):
     """
         Input Handling:
-            Receives JSON request payload containing mandatory `res_id` or `id` (int) 
+            Receives JSON request payload containing mandatory `res_id` or `id` (int)
             and optional `name` (string).
 
         Permission Validation:
             Records activity log via `@log_api_activity("IndustryCountryMaster", "Update")`.
 
         Database Integration:
-            Invokes stored procedure `CALL public.update_industry_country_master($1)` 
+            Invokes stored procedure `CALL public.update_industry_country_master($1)`
             passing serialized JSON payload.
 
         Response:
@@ -332,7 +332,7 @@ async def delete_industry_country_master(
             Records activity log via `@log_api_activity("IndustryCountryMaster", "Delete")`.
 
         Database Integration:
-            Invokes stored procedure `CALL public.delete_industry_country_master($1)` 
+            Invokes stored procedure `CALL public.delete_industry_country_master($1)`
             passing serialized JSON payload `{"rec_id": country_id}`.
 
         Response:
@@ -369,67 +369,3 @@ async def delete_industry_country_master(
         })
 
     return response
-
-
-@router.get('/get-country-dropdown',
-            tags=["Industry Country Master"],
-            summary="Get Country Dropdown",
-            description="Retrieves all country records (id, name) for dropdown selection.",
-            responses={
-                200: {
-                    "description": "Successful Response",
-                    "content": {
-                        "application/json": {
-                            "examples": {
-                                "success": {
-                                    "summary": "Country dropdown fetched successfully",
-                                    "value": {
-                                        "code": 0,
-                                        "status": True,
-                                        "data": [
-                                            {"id": 1, "name": "India"},
-                                            {"id": 2, "name": "United States"}
-                                        ]
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            })
-@log_api_activity("IndustryCountryMaster", "GetDropdown")
-@login_required
-async def get_country_dropdown(
-    request: Request,
-    dictionary: dict = Depends(get_auth_dictionary)
-):
-    """
-        Input Handling:
-            No payload required.
-
-        Permission Validation:
-            Records activity log via `@log_api_activity("IndustryCountryMaster", "GetDropdown")`.
-
-        Database Integration:
-            Invokes stored procedure `CALL public.get_country_dropdown($1)`.
-
-        Response:
-            Returns code=0, status=True, and list of country objects (id, name).
-    """
-    response = {'code': 0, 'status': True}
-
-    res = await DatabaseHandler.execute_query(
-        "CALL public.get_country_dropdown($1)",
-        params=[json.dumps({})]
-    )
-
-    if res['status']:
-        sp_data = res.get('data')
-        if isinstance(sp_data, dict):
-            response.update(sp_data)
-        elif isinstance(sp_data, list):
-            response['data'] = sp_data
-    else:
-        response.update({'code': 1, 'message': 'Internal Server Error', 'status': False})
-    return response
-

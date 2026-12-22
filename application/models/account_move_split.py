@@ -1,6 +1,6 @@
 from sqlalchemy import Column, DateTime, ForeignKey, Integer, Numeric
-
 from application import Base
+
 
 class account_move_split(Base):
     __tablename__ = 'account_move_split'

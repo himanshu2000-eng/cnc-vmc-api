@@ -1,6 +1,6 @@
 from sqlalchemy import Column, ForeignKey, Index, Integer
-
 from application import Base
+
 
 class account_tax_rel(Base):
     __tablename__ = 'account_tax_rel'

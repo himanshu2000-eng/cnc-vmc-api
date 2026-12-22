@@ -11,7 +11,7 @@ class CreateMobileUsersIndustryRelRequest(BaseModel):
         }
     })
 
-    industry_id: int = Field(..., gt=0, description="ID of the industry.")
+    industry_id: int = Field(..., gt=0, description="ID of the fuel station.")
     mobile_user_id: Optional[int] = Field(None, gt=0, description="ID of the mobile user.")
     user_id: Optional[int] = Field(None, gt=0, description="Alternative field for mobile user ID.")
     user_role_id: Optional[int] = Field(None, gt=0, description="ID of the user role.")
@@ -30,7 +30,7 @@ class GetMobileUsersIndustryRelListRequest(BaseModel):
 
     user_id: Optional[int] = Field(None, gt=0, description="Filter list by mobile user ID.")
     mobile_user_id: Optional[int] = Field(None, gt=0, description="Filter list by mobile user ID.")
-    industry_id: Optional[int] = Field(None, gt=0, description="Filter list by industry ID.")
+    industry_id: Optional[int] = Field(None, gt=0, description="Filter list by fuel station ID.")
     page: Optional[int] = Field(1, ge=1, description="Page number.")
     limit: Optional[int] = Field(80, ge=-1, description="Records limit.")
 
@@ -44,7 +44,7 @@ class GetIndustryMobileUsersRelListRequest(BaseModel):
         }
     })
 
-    industry_id: Optional[int] = Field(None, gt=0, description="Filter list by industry ID.")
+    industry_id: Optional[int] = Field(None, gt=0, description="Filter list by fuel station ID.")
     page: Optional[int] = Field(1, ge=1, description="Page number.")
     limit: Optional[int] = Field(80, ge=-1, description="Records limit.")
 

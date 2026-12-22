@@ -26,6 +26,14 @@ class GetClientProfitAndLossRequest(BaseModel):
         description="Optional list of client Industry IDs to aggregate. Falls back to the active Industry when omitted.",
         examples=[[73, 75]],
     )
+    branch_id: Optional[int] = Field(
+        default=None,
+        description="Optional single Branch ID filter.",
+    )
+    branch_ids: Optional[List[int]] = Field(
+        default=None,
+        description="Optional list of Branch IDs to filter within the selected industries.",
+    )
     from_date: Optional[str] = Field(
         default=None,
         description="Period start date in YYYY-MM-DD format (defaults to Indian FY start Apr 1).",
@@ -55,6 +63,14 @@ class GetClientProfitAndLossAccountItemsRequest(BaseModel):
         default=None,
         description="Optional list of client Industry IDs to aggregate. Falls back to the active Industry when omitted.",
         examples=[[73, 75]],
+    )
+    branch_id: Optional[int] = Field(
+        default=None,
+        description="Optional single Branch ID filter.",
+    )
+    branch_ids: Optional[List[int]] = Field(
+        default=None,
+        description="Optional list of Branch IDs to filter within the selected industries.",
     )
     account_id: int = Field(
         ...,

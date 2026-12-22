@@ -1,0 +1,19 @@
+{% extends "email_templates/base_email.html" %}
+
+{% block content %}
+    <br>
+    <strong>Dear {{ name }},</strong>
+
+    <p>We are pleased to inform you that your wallet has been credited successfully.</p>
+
+    <p>
+        <strong>Transaction Details:</strong><br>
+        Amount: <strong>{{ amount }} {{ currency }}</strong><br>
+        Date: <strong>{{ date }}</strong>
+    </p>
+
+    <p>Thank you for using {{ company_name }}.</p>
+
+    <br>
+    <strong>{{ company_name }} Team</strong><br>
+{% endblock %}

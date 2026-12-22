@@ -25,8 +25,8 @@ class AuditLog(Base):
     __table_args__ = (
         Index("idx_audit_logs_model_record", "model_id", "record_id", "created_at"),
         Index("idx_audit_logs_parent_model_record", "parent_model_id", "parent_record_id", "created_at"),
-        Index("idx_audit_logs_panel_ind", "panel_type", "industry_id", "created_at"),
-        Index("idx_audit_logs_panel_ind_model", "panel_type", "industry_id", "model_id", "created_at"),
+        Index("idx_audit_logs_panel_fs", "panel_type", "industry_id", "created_at"),
+        Index("idx_audit_logs_panel_fs_model", "panel_type", "industry_id", "model_id", "created_at"),
         Index("idx_audit_logs_created_at", "created_at"),
     )
 
@@ -76,12 +76,12 @@ _ENTITY_FRIENDLY_NAMES: dict[str, str] = {
     "fuel_shift_transaction": "Shift Transaction",
     "fuel_shift_handover": "Cash Handover",
     "fuel_shift_product_sale": "Product Sale",
-    "fuelstation_daily_price": "Daily Price",
-    "fuelstation_dip_measurement": "Dip Reading",
+    "industry_daily_price": "Daily Price",
+    "industry_dip_measurement": "Dip Reading",
     "industry_tank_density": "Tank Density",
     "incoming_truck": "Incoming Truck",
     "product_product": "Product",
-    "fuelstation_product": "Station Product",
+    "industry_product": "Station Product",
     "fuel_type": "Fuel Type",
     "industry_product_stock": "Stock Move",
     "fuel_browser": "Browser",
@@ -90,8 +90,8 @@ _ENTITY_FRIENDLY_NAMES: dict[str, str] = {
     "fuel_browser_sales": "Browser Sale",
     "fuel_browser_vehicle": "Browser Vehicle",
     "customer_vehicle": "Vehicle",
-    "fuelstation_layout": "Station Layout",
-    "fuelstation_layout_boxes": "Layout Item",
+    "industry_layout": "Station Layout",
+    "industry_layout_boxes": "Layout Item",
     "payment_type": "Payment Method",
     "settings": "Settings",
     "email_template": "Email Template",
@@ -110,8 +110,8 @@ _STATUS_TABLE_BY_ENTITY: dict[str, str] = {
     "legal_document": "legal_document_state_master",
     "vat_statement": "vat_statement_state_master",
     "tax_statement": "tax_statement_state_master",
-    "mobile_users": "fuelstation_state_master",
-    "industry": "fuelstation_state_master",
+    "mobile_users": "state_master",
+    "industry": "state_master",
 }
 
 # Field name -> (table_name, label_column) for resolving FK integer values in diffs
@@ -177,8 +177,8 @@ _FK_FIELD_TARGETS: dict[str, tuple[str, str]] = {
     "machine_point_id": ("industry_machine_point", "name"),
     "industry_machine_point_id": ("industry_machine_point", "name"),
     "fs_machine_point_id": ("industry_machine_point", "name"),
-    "country_id": ("fuelstation_country_master", "name"),
-    "city_id": ("fuelstation_city_master", "name"),
+    "country_id": ("country_master", "name"),
+    "city_id": ("city_master", "name"),
     "subscription_id": ("subscriptions", "name"),
     "subscriptions_id": ("subscriptions", "name"),
     "move_id": ("account_move", "name"),
@@ -243,8 +243,8 @@ def _resolve_fk_target(entity: str, field: str) -> Optional[tuple[str, str]]:
             "mobile_users": "user_type",
             "fuel_shift": "fuel_shift_type",
             "account_tax": "account_tax_type",
-            "fuelstation_layout_boxes": "fuelstation_layout_boxes_type_master",
-            "fuelstation_nonrevenue": "fuel_shift_transaction_type_master",
+            "industry_layout_boxes": "industry_layout_boxes_type_master",
+            "industry_nonrevenue": "fuel_shift_transaction_type_master",
             "fuel_shift_transaction": "fuel_shift_transaction_type_master",
             "fuel_shift_product_sale": "fuel_shift_transaction_type_master",
         }
@@ -320,12 +320,12 @@ async def _load_reference_lookups(rows: list[dict]) -> tuple[dict[tuple[str, str
         "customer_vehicle": set(),
         "fuel_company_machine": set(),
         "dip_measurement": set(),
-        "fuelstation_daily_price": set(),
-        "fuelstation_dip_measurement": set(),
+        "industry_daily_price": set(),
+        "industry_dip_measurement": set(),
         "industry_tank_density": set(),
-        "fuelstation_nozzle_reading": set(),
+        "industry_nozzle_reading": set(),
         "incoming_truck": set(),
-        "fuelstation_nonrevenue": set(),
+        "industry_nonrevenue": set(),
     }
 
     for r in rows:
@@ -654,10 +654,10 @@ async def _load_reference_lookups(rows: list[dict]) -> tuple[dict[tuple[str, str
             pass
 
     for op_tbl in (
-        "fuelstation_daily_price",
-        "fuelstation_dip_measurement",
+        "industry_daily_price",
+        "industry_dip_measurement",
         "industry_tank_density",
-        "fuelstation_nozzle_reading",
+        "industry_nozzle_reading",
         "incoming_truck",
     ):
         if nav_ids[op_tbl]:
@@ -675,20 +675,20 @@ async def _load_reference_lookups(rows: list[dict]) -> tuple[dict[tuple[str, str
             except Exception:
                 pass
 
-    if nav_ids["fuelstation_nonrevenue"]:
+    if nav_ids["industry_nonrevenue"]:
         try:
             res = await DatabaseHandler.execute_query(
                 """
                 SELECT fn.id, fn.shift_id, fs.daily_operation_id
-                FROM public.fuelstation_nonrevenue fn
+                FROM public.industry_nonrevenue fn
                 LEFT JOIN public.fuel_shift fs ON fs.id = fn.shift_id
                 WHERE fn.id = ANY($1::INT[])
                 """,
-                params=[list(nav_ids["fuelstation_nonrevenue"])],
+                params=[list(nav_ids["industry_nonrevenue"])],
                 result="all",
             )
             if res.get("status") and isinstance(res.get("data"), list):
-                meta_lookups["fuelstation_nonrevenue"] = {
+                meta_lookups["industry_nonrevenue"] = {
                     int(x["id"]): {
                         "shift_id": x.get("shift_id"),
                         "daily_operation_id": x.get("daily_operation_id"),
@@ -836,7 +836,7 @@ def _enrich_audit_records(
     "/audit-logs/list",
     tags=["Audit Logs"],
     summary="Get Screen or Record Audit Trail Logs (Read-Only)",
-    description="Returns immutable, full, transparent, fuel-station-scoped audit trail history.",
+    description="Returns immutable, full, transparent, industry-scoped audit trail history.",
 )
 @log_api_activity("AuditLogs", "GetAuditLogsList")
 @login_required
@@ -870,14 +870,14 @@ async def get_audit_logs_list(
 
     # Strict FS isolation for non-admin Client users; Admin can inspect any or specific FS
     if is_admin:
-        eff_ind_id = industry_id
+        eff_fs_id = industry_id
         eff_viewer_panel = (viewer_panel or "admin").strip().lower()
         if eff_viewer_panel not in ("admin", "client"):
             eff_viewer_panel = "admin"
     else:
-        eff_ind_id = auth_data.get("industry_id")
+        eff_fs_id = auth_data.get("industry_id")
         eff_viewer_panel = "client"
-        if not eff_ind_id:
+        if not eff_fs_id:
             return {
                 "code": 1,
                 "status": False,
@@ -906,7 +906,7 @@ async def get_audit_logs_list(
         cache_scope = {
             "panel_type": eff_panel,
             "viewer_panel": eff_viewer_panel,
-            "industry_id": eff_ind_id,
+            "industry_id": eff_fs_id,
             "entity_types": sorted(entity_list),
             "record_id": record_id,
             "parent_entity_type": clean_parent_entity,
@@ -918,14 +918,14 @@ async def get_audit_logs_list(
             "page": page,
             "limit": limit,
         }
-        cache_key = build_audit_logs_cache_key(eff_ind_id, cache_scope)
+        cache_key = build_audit_logs_cache_key(eff_fs_id, cache_scope)
         cached_response = await get_cached_audit_logs(cache_key)
         if cached_response is not None:
             return cached_response
 
     payload = {
         "panel_type": eff_panel,
-        "industry_id": eff_ind_id,
+        "industry_id": eff_fs_id,
         "entity_types": entity_list,
         "record_id": record_id,
         "parent_entity_type": clean_parent_entity,
@@ -968,7 +968,7 @@ async def get_audit_logs_list(
     )
     sp_data["panel_type"] = eff_panel
     sp_data["viewer_panel"] = eff_viewer_panel
-    sp_data["industry_id"] = eff_ind_id
+    sp_data["industry_id"] = eff_fs_id
     if use_cache and cache_key and sp_data.get("status") is True:
         await set_cached_audit_logs(cache_key, sp_data)
     return sp_data

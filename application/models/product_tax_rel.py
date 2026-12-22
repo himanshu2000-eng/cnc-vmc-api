@@ -1,6 +1,6 @@
 from sqlalchemy import Column, ForeignKey, Integer
-
 from application import Base
+
 
 class product_tax_rel(Base):
     __tablename__ = 'product_tax_rel'

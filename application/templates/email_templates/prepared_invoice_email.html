@@ -1,0 +1,5 @@
+{% extends "email_templates/base_email.html" %}
+
+{% block content %}
+{{ body_html | safe }}
+{% endblock %}

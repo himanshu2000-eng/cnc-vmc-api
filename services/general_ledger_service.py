@@ -335,12 +335,18 @@ def normalize_filters(body: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         if search is not None and len(search) > 120:
             raise ValueError("search must be 120 characters or fewer.")
 
+    branch_ids = _positive_int_list(body.get("branch_ids"), "branch_ids")
+    single_branch_id = _positive_int(body.get("branch_id"), "branch_id")
+    if not branch_ids and single_branch_id is not None:
+        branch_ids = [single_branch_id]
+
     filters: Dict[str, Any] = {
         "date_from": date_from.isoformat(),
         "date_to": date_to.isoformat(),
         "period": period,
         "fiscal_year_start_month": start_month,
         "industry_ids": station_ids,
+        "branch_ids": branch_ids or None,
         "company_id": _positive_int(body.get("company_id"), "company_id"),
         "account_ids": _positive_int_list(body.get("account_ids"), "account_ids"),
         "account_types": _mixed_list(body.get("account_types"), "account_types"),
