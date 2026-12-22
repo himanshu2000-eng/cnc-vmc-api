@@ -1,0 +1,168 @@
+import json
+
+from fastapi import APIRouter, Body, Depends, Request
+
+from sqlalchemy import Boolean, Column, ForeignKey, Integer, String
+
+from application import Base
+
+from application.models.mobile_users import admin_login_required, get_auth_dictionary, login_required
+
+from application.schemas.request.account_payment_term import (
+    CreateAccountPaymentTermRequest,
+    GetAccountPaymentTermListRequest,
+    UpdateAccountPaymentTermRequest,
+)
+
+from services.db_service import DatabaseHandler
+
+from services.log_service import log_api_activity
+
+router = APIRouter()
+
+class account_payment_term(Base):
+    __tablename__ = 'account_payment_term'
+
+    id = Column(Integer, primary_key=True)
+    name = Column(String, nullable=False)
+    days = Column(Integer, nullable=False)
+    industry_id = Column(Integer, ForeignKey("industry.id"), nullable=True)
+    is_template = Column(Boolean, nullable=True, default=False)
+
+@router.get(
+    "/get-admin-payment-term-dropdown",
+    tags=["Admin Payment Terms"],
+    summary="Get Admin Payment Term Dropdown"
+)
+@log_api_activity("PaymentTermAdmin", "GetDropdown")
+@admin_login_required
+async def get_admin_payment_term_dropdown(
+    request: Request,
+    dictionary: dict = Depends(get_auth_dictionary)
+):
+    response = {'code': 0, 'status': True}
+    res = await DatabaseHandler.execute_query(
+        "CALL public.get_admin_payment_term_dropdown($1)",
+        params=[json.dumps({})]
+    )
+    if res.get('status'):
+        res_data = res.get('data', {})
+        if isinstance(res_data, dict):
+            response.update(res_data)
+        elif isinstance(res_data, list):
+            response['data'] = res_data
+    else:
+        response.update({'code': 1, 'message': 'Internal Server Error', 'status': False})
+    return response
+
+@router.post(
+    "/create-admin-payment-term",
+    tags=["Admin Payment Terms"],
+    summary="Create Admin Payment Term",
+    description="Creates a global payment term for all fuel stations."
+)
+@log_api_activity("PaymentTermAdmin", "Create")
+@admin_login_required
+async def create_admin_payment_term(
+    request: Request,
+    body: CreateAccountPaymentTermRequest = Body(default={}),
+    dictionary: dict = Depends(get_auth_dictionary)
+):
+    response = {'code': 0, 'status': True}
+    data = dict(request.state.payload or {})
+    res = await DatabaseHandler.execute_query(
+        "CALL public.create_admin_payment_term($1)",
+        params=[json.dumps(data)]
+    )
+    if res.get('status'):
+        if isinstance(res.get('data'), dict):
+            response.update(res['data'])
+        else:
+            response['message'] = 'Admin payment term created successfully.'
+    else:
+        response.update({'code': 1, 'status': False, 'message': 'Failed to create payment term.'})
+    return response
+
+@router.post(
+    "/get-admin-payment-term-list",
+    tags=["Admin Payment Terms"],
+    summary="Get Admin Payment Term List",
+    description="Returns a paginated list of global payment terms."
+)
+@log_api_activity("PaymentTermAdmin", "GetList")
+@admin_login_required
+async def get_admin_payment_term_list(
+    request: Request,
+    body: GetAccountPaymentTermListRequest = Body(default={}),
+    dictionary: dict = Depends(get_auth_dictionary)
+):
+    response = {'code': 0, 'status': True}
+    data = dict(request.state.payload or {})
+    res = await DatabaseHandler.execute_query(
+        "CALL public.get_admin_payment_term_list($1)",
+        params=[json.dumps(data)]
+    )
+    if res.get('status'):
+        res_data = res.get('data')
+        if isinstance(res_data, dict):
+            response.update(res_data)
+        elif isinstance(res_data, list):
+            response['data'] = res_data
+    else:
+        response.update({'code': 1, 'message': 'Internal Server Error', 'status': False})
+    return response
+
+@router.post(
+    "/update-admin-payment-term",
+    tags=["Admin Payment Terms"],
+    summary="Update Admin Payment Term",
+    description="Updates a global payment term."
+)
+@log_api_activity("PaymentTermAdmin", "Update")
+@admin_login_required
+async def update_admin_payment_term(
+    request: Request,
+    body: UpdateAccountPaymentTermRequest = Body(default={}),
+    dictionary: dict = Depends(get_auth_dictionary)
+):
+    response = {'code': 0, 'status': True}
+    data = dict(request.state.payload or {})
+    res = await DatabaseHandler.execute_query(
+        "CALL public.update_admin_payment_term($1)",
+        params=[json.dumps(data)]
+    )
+    if res.get('status'):
+        if isinstance(res.get('data'), dict):
+            response.update(res['data'])
+        else:
+            response['message'] = 'Admin payment term updated successfully.'
+    else:
+        response.update({'code': 1, 'status': False, 'message': 'Failed to update payment term.'})
+    return response
+
+@router.get(
+    "/delete-admin-payment-term/{rec_id}",
+    tags=["Admin Payment Terms"],
+    summary="Delete Admin Payment Term",
+    description="Deletes a global payment term."
+)
+@log_api_activity("PaymentTermAdmin", "Delete")
+@admin_login_required
+async def delete_admin_payment_term(
+    rec_id: int,
+    request: Request,
+    dictionary: dict = Depends(get_auth_dictionary)
+):
+    response = {'code': 0, 'status': True}
+    res = await DatabaseHandler.execute_query(
+        "CALL public.delete_admin_payment_term($1)",
+        params=[json.dumps({'rec_id': rec_id})]
+    )
+    if res.get('status'):
+        if isinstance(res.get('data'), dict):
+            response.update(res['data'])
+        else:
+            response['message'] = 'Admin payment term deleted successfully.'
+    else:
+        response.update({'code': 1, 'status': False, 'message': 'Failed to delete payment term.'})
+    return response

@@ -32,6 +32,9 @@ class payment_type(Base):
     industry_id = Column(Integer, ForeignKey("industry.id"), nullable=True, index=True)
     is_template = Column(Boolean, nullable=True, default=False)
 
+    # Platform accounting fields.
+    account_id = Column(Integer, ForeignKey('account_account.id'), nullable=True)
+
 
 @router.post("/create-admin-payment-type", tags=["Payment Types"], summary="Create Admin Payment Type")
 @log_api_activity("PaymentType", "CreateAdmin")

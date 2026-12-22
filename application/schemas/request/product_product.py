@@ -9,7 +9,7 @@ class CreateSystemProductRequest(BaseModel):
             "price": 4999.0,
             "billing_cycle": "monthly",
             "max_users": 50,
-            "description": "Full Industry ERP subscription plan",
+            "description": "Full Nexora ERP subscription plan",
         }
     })
 

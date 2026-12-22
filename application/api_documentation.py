@@ -71,7 +71,7 @@ def filter_openapi_schema(schema: dict, user_role: str, is_admin: bool) -> dict:
 
     paths = filtered_schema.get("paths", {})
     new_paths = {}
-    
+
     # Normalize user role to lowercase
     user_role_lower = user_role.lower() if user_role else ""
 
@@ -92,10 +92,10 @@ def filter_openapi_schema(schema: dict, user_role: str, is_admin: bool) -> dict:
             else:
                 # Excluded for non-admin
                 pass
-        
+
         if new_methods:
             new_paths[path] = new_methods
-            
+
     filtered_schema["paths"] = new_paths
     return filtered_schema
 
@@ -126,7 +126,7 @@ def verify_docs_user(
 async def redoc(username: str = Depends(verify_docs_user)):
     return get_redoc_html(
         openapi_url="/openapi.json",
-        title="Industry ERP Admin API - ReDoc",
+        title="Nexora ERP Admin API - ReDoc",
     )
 
 

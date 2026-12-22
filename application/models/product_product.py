@@ -1,3 +1,4 @@
+from sqlalchemy import Numeric, ForeignKey
 from fastapi import APIRouter, Body, Request, Depends
 from sqlalchemy import Boolean, Column, Float, Integer, String
 from application import Base
@@ -30,6 +31,16 @@ class product_product(Base):
     description = Column(String, nullable=True)
     is_active = Column(Boolean, nullable=True, default=True)
     is_template = Column(Boolean, nullable=True, default=False)
+
+    # Platform accounting fields.
+    is_fuel = Column(Boolean, nullable=True, default=False)
+    is_cng = Column(Boolean, nullable=True, default=False)
+    income_account_id = Column(Integer, ForeignKey('account_account.id'), nullable=True)
+    expense_account_id = Column(Integer, ForeignKey('account_account.id'), nullable=True)
+    inventory_account_id = Column(Integer, ForeignKey('account_account.id'), nullable=True)
+    average_cost = Column(Numeric(14, 4), nullable=True, default=0.0)
+    cost_method = Column(String, nullable=True, default='avco')
+    unit_id = Column(Integer, nullable=True)
 
 
 @router.post("/create-system-product", tags=["Subscription Plans"], summary="Create Subscription Plan / System Product")

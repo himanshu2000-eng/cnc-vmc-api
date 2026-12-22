@@ -59,6 +59,17 @@ class settings(Base):
     reporting_value_color = Column(String, nullable=True, default="#212529")
     reporting_table_header_color = Column(String, nullable=True, default="#ffffff")
 
+    # Platform accounting fields.
+    default_sales_account_id = Column(Integer, ForeignKey('account_account.id'), nullable=True)
+    default_purchase_account_id = Column(Integer, ForeignKey('account_account.id'), nullable=True)
+    default_account_receivable_id = Column(Integer, ForeignKey('account_account.id'), nullable=True)
+    default_account_payable_id = Column(Integer, ForeignKey('account_account.id'), nullable=True)
+    default_account_tax_received_id = Column(Integer, ForeignKey('account_account.id'), nullable=True)
+    default_account_tax_paid_id = Column(Integer, ForeignKey('account_account.id'), nullable=True)
+    default_payment_account_id = Column(Integer, ForeignKey('account_account.id'), nullable=True)
+    default_inventory_account_id = Column(Integer, ForeignKey('account_account.id'), nullable=True)
+    default_cogs_account_id = Column(Integer, ForeignKey('account_account.id'), nullable=True)
+
 
 async def fetch_smtp_details():
     """
@@ -137,7 +148,7 @@ async def get_email_header_footer_data():
                                          "code": 0,
                                          "status": True,
                                          "data": {
-                                             "name": "Fuel Station ERP",
+                                             "name": "Nexora ERP",
                                              "logo_url": "https://example.com/uploads/logo.png",
                                              "email": "support@fserp.com",
                                              "tagline": ""
@@ -362,7 +373,7 @@ async def save_admin_reporting(
                      }
                  }
              })
-@log_api_activity("Settings", "mail_server") 
+@log_api_activity("Settings", "mail_server")
 @admin_login_required
 async def get_mail_server_settings(
     request: Request,

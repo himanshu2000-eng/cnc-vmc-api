@@ -14,7 +14,7 @@ def test_admin_panel_end_to_end():
         # 1. Health check
         r = client.get("/")
         assert r.status_code == 200
-        assert r.json()["service"] == "Industry ERP Admin API"
+        assert r.json()["service"] == "Nexora ERP Admin API"
 
         # 2. Unauthenticated request is rejected
         r_unauth = client.post("/get-industry-list", json={})
@@ -290,8 +290,8 @@ def test_admin_panel_end_to_end():
             json={
                 "code": "subscription_activation",
                 "name": "Subscription Activation",
-                "subject": "Your Industry ERP Subscription is Active",
-                "body_html": "<p>Welcome to Industry ERP!</p>",
+                "subject": "Your Nexora ERP Subscription is Active",
+                "body_html": "<p>Welcome to Nexora ERP!</p>",
             },
         )
         assert r_tpl.status_code == 200

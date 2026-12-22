@@ -37,7 +37,7 @@ from application.schemas.request.mobile_users import (
     DeleteIndustryUserRequest,
     UpdateMyProfileRequest
 )
-from sqlalchemy import Boolean, Column, ForeignKey, Integer, String, DateTime 
+from sqlalchemy import Boolean, Column, ForeignKey, Integer, String, DateTime
 from application import Base
 import asyncio
 import json
@@ -106,6 +106,32 @@ class mobile_users(Base):
     reporting_label_color = Column(String, nullable=True, default="#0f172a")
     reporting_value_color = Column(String, nullable=True, default="#212529")
     reporting_table_header_color = Column(String, nullable=True, default="#ffffff")
+
+    # Platform accounting fields.
+    is_fuel_customer = Column(Boolean, nullable=True, default=False)
+    is_default_customer = Column(Boolean, nullable=True, default=False)
+    is_fuel_vendor = Column(Boolean, nullable=True, default=False)
+    credit_limit = Column(Float, nullable=True, default=0.0)
+    apply_credit = Column(Boolean, nullable=True, default=False)
+    account_receivable_id = Column(Integer, ForeignKey('account_account.id'), nullable=True)
+    account_payable_id = Column(Integer, ForeignKey('account_account.id'), nullable=True)
+    default_sales_account_id = Column(Integer, ForeignKey('account_account.id'), nullable=True)
+    default_purchase_account_id = Column(Integer, ForeignKey('account_account.id'), nullable=True)
+    default_account_receivable_id = Column(Integer, ForeignKey('account_account.id'), nullable=True)
+    default_account_payable_id = Column(Integer, ForeignKey('account_account.id'), nullable=True)
+    default_account_tax_received_id = Column(Integer, ForeignKey('account_account.id'), nullable=True)
+    default_account_tax_paid_id = Column(Integer, ForeignKey('account_account.id'), nullable=True)
+    default_payment_account_id = Column(Integer, ForeignKey('account_account.id'), nullable=True)
+    default_inventory_account_id = Column(Integer, ForeignKey('account_account.id'), nullable=True)
+    default_cogs_account_id = Column(Integer, ForeignKey('account_account.id'), nullable=True)
+    vat_start_date = Column(Date, nullable=True)
+    vat_payment_partner_id = Column(Integer, ForeignKey('mobile_users.id'), nullable=True)
+    vat_period_type = Column(String, nullable=True, default='monthly')
+    vat_filing_deadline_days = Column(Integer, nullable=True, default=20)
+    gst_start_date = Column(Date, nullable=True)
+    gst_payment_partner_id = Column(Integer, ForeignKey('mobile_users.id'), nullable=True)
+    gst_period_type = Column(String, nullable=True, default='monthly')
+    gst_filing_deadline_days = Column(Integer, nullable=True, default=20)
 
 
 
@@ -574,8 +600,11 @@ async def login_user(
         Purpose:
             Authenticates mobile and administrative users using email/password or Google OAuth, manages session tokens, and enforces 2FA verification requirements.
     """
+    return await authenticate_user(request.state.payload)
+
+
+async def authenticate_user(data: dict) -> dict:
     response = {'code': 0, 'status': True}
-    data = request.state.payload
 
     if not isinstance(data, dict):
         return {'code': 1, 'status': False, 'message': 'Invalid request payload.'}
@@ -628,7 +657,7 @@ async def login_user(
                                     'id': res['data'].get('user_id')
                                 })
                     return response
-                
+
                 token = generate_random_string()
                 exp_days = ProjectConfig.get('login_token_expiration_duration')
                 user_id_val = res['data'].get('user_id')
@@ -694,7 +723,7 @@ async def login_user(
                                 'message': 'Invalid encrypted auth token'
                             })
                 return response
-            
+
         if not email_val:
             email_val = g.get('google_email')
 
@@ -826,7 +855,7 @@ async def admin_send_otp(request: Request):
     """
     response = {'code': 0, 'message': None, 'status': True}
     data = request.state.payload
-    
+
     email_res = await DatabaseHandler.execute_query("CALL public.get_user_email($1)", params=[json.dumps(data or {})])
 
     if not email_res['status']:
@@ -836,7 +865,7 @@ async def admin_send_otp(request: Request):
             'status': False
         })
         return response
-    
+
     email = email_res['data'].get('email')
 
     otp = str(random.randint(100000, 999999))
@@ -948,9 +977,12 @@ async def admin_setup_2fa(request: Request):
         Purpose:
             Initializes two-factor authentication (2FA) for admin users by generating TOTP secret key, QR code, and sending verification OTP via email.
     """
+    return await setup_admin_factor(request.state.payload)
+
+
+async def setup_admin_factor(data: dict) -> dict:
     response = {'code': 0, 'message': None, 'status': True}
-    data = request.state.payload
-    
+
     secret_key = AuthenticationService.generate_secret_key()
     data['secret_key'] = secret_key
     email_res = await DatabaseHandler.execute_query("CALL public.get_user_email($1)", params=[json.dumps(data or {})])
@@ -962,7 +994,7 @@ async def admin_setup_2fa(request: Request):
             'status': False
         })
         return response
-    
+
     email = email_res['data'].get('email')
 
     res = await DatabaseHandler.execute_query("CALL public.admin_set_secret_key($1)", params=[json.dumps(data or {})])
@@ -1016,7 +1048,7 @@ Before sending the request:
 1. Create a dictionary containing the following 2fa setup credentials:
    - user_id
    - token
-   - activate 
+   - activate
    - otp
    - auth_otp
    - time
@@ -1101,8 +1133,11 @@ async def admin_verify_2fa(request: Request):
         Purpose:
             Verifies 2FA TOTP and email OTP for admin users during login/activation and issues an encrypted authentication login token.
     """
+    return await verify_admin_factor(request.state.payload)
+
+
+async def verify_admin_factor(data: dict) -> dict:
     response = {'code': 0, 'message': None, 'status': True}
-    data = request.state.payload
     otp = data.get('auth_otp')
     res = await DatabaseHandler.execute_query("CALL public.admin_get_secret_key($1)", params=[json.dumps(data or {})])
     if 'message' not in res['data'].keys():
@@ -1121,7 +1156,7 @@ async def admin_verify_2fa(request: Request):
                         'status': False
                     })
                     return response
-                
+
                 status = await DatabaseHandler.execute_query("CALL public.admin_activation_2fa($1)", params=[json.dumps(data or {})])
                 if not status['status']:
                     response.update({
@@ -1153,7 +1188,7 @@ async def admin_verify_2fa(request: Request):
     else:
         response.update({'code': 1, 'message': res['data']['message'], 'status': False})
         return response
-    
+
     return response
 
 
@@ -1757,8 +1792,11 @@ async def send_forgot_password_link(
         Purpose:
             Initiates password reset workflow for user authentication.
     """
+    return await send_reset_link(request.state.payload, background_tasks)
+
+
+async def send_reset_link(data: dict, background_tasks: BackgroundTasks) -> dict:
     response = {"code": 0, "status": True}
-    data = request.state.payload
     if data.get('turnstile_token') and not await verify_turnstile(data.get('turnstile_token')):
 
         response.update({
@@ -1874,8 +1912,11 @@ async def reset_password(
         Purpose:
             Completes password reset workflow for user authentication.
     """
+    return await change_password(request.state.payload)
+
+
+async def change_password(data: dict) -> dict:
     response = {"code": 0, "status": True}
-    data = request.state.payload
 
     if not await verify_turnstile(data.get('turnstile_token')):
         response.update({
@@ -2065,7 +2106,7 @@ async def get_access_industry_list(
     dictionary: dict = Depends(get_auth_dictionary)
 ):
     response = {'code': 0, 'message': None, 'status': True}
-    
+
     payload = dict(dictionary['data'] or {})
     payload['image_url'] = filestore_url
 
@@ -2082,7 +2123,7 @@ async def get_access_industry_list(
             'status': False,
             'message': 'Internal Server Error'
         })
-        
+
     return response
 
 

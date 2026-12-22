@@ -1,3 +1,4 @@
+from sqlalchemy import Date
 from typing import Optional
 from fastapi import APIRouter, Body, Request, Depends
 from sqlalchemy import Column, ForeignKey, Integer, String, Boolean, DateTime
@@ -108,6 +109,25 @@ class industry(Base):
     reporting_label_color = Column(String, nullable=True, default="#0f172a")
     reporting_value_color = Column(String, nullable=True, default="#212529")
     reporting_table_header_color = Column(String, nullable=True, default="#ffffff")
+
+    # Platform accounting fields.
+    debit_invoice_code = Column(String, nullable=True)
+    daily_invoice_code = Column(String, nullable=True)
+    browser_debit_invoice_code = Column(String, nullable=True)
+    browser_public_sales_invoice_code = Column(String, nullable=True)
+    vat_start_date = Column(Date, nullable=True)
+    vat_payment_partner_id = Column(Integer, ForeignKey('mobile_users.id'), nullable=True)
+    vat_period_type = Column(String, nullable=True, default='monthly')
+    vat_filing_deadline_days = Column(Integer, nullable=True, default=20)
+    default_sales_account_id = Column(Integer, ForeignKey('account_account.id'), nullable=True)
+    default_purchase_account_id = Column(Integer, ForeignKey('account_account.id'), nullable=True)
+    default_account_receivable_id = Column(Integer, ForeignKey('account_account.id'), nullable=True)
+    default_account_payable_id = Column(Integer, ForeignKey('account_account.id'), nullable=True)
+    default_account_tax_received_id = Column(Integer, ForeignKey('account_account.id'), nullable=True)
+    default_account_tax_paid_id = Column(Integer, ForeignKey('account_account.id'), nullable=True)
+    default_payment_account_id = Column(Integer, ForeignKey('account_account.id'), nullable=True)
+    default_inventory_account_id = Column(Integer, ForeignKey('account_account.id'), nullable=True)
+    default_cogs_account_id = Column(Integer, ForeignKey('account_account.id'), nullable=True)
 
 
 @router.post("/get-industry-list", tags=["Industry"], summary="Get Industry List")

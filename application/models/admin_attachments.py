@@ -17,7 +17,16 @@ class Attachments(Base):
     res_model_id = Column(Integer, ForeignKey('models.id'), nullable=True)  # Foreign key to models table
     res_id = Column(Integer, nullable=True)  # Associated model ID
 
-    
+    # Platform accounting fields.
+    move_id = Column(Integer, ForeignKey('account_move.id'), nullable=True)
+    payment_id = Column(Integer, ForeignKey('account_payment.id'), nullable=True, index=True)
+    transaction_id = Column(Integer, nullable=True, index=True)
+    payment_history_id = Column(Integer, nullable=True, index=True)
+    product_payment_history_id = Column(Integer, nullable=True, index=True)
+    browser_sale_id = Column(Integer, nullable=True, index=True)
+    browser_payment_history_id = Column(Integer, nullable=True, index=True)
+
+
 
 async def io_save_attachment(data):
     """
@@ -43,8 +52,8 @@ async def io_save_attachment(data):
     response = {'code': 0, 'status': True}
     from services.attachment_service import save_attachment
     attachment_id = await save_attachment(
-        base64_file=data['base64_data'], 
-        filename=data['filename'], 
+        base64_file=data['base64_data'],
+        filename=data['filename'],
         content_type=data['content_type']
     )
     if attachment_id:

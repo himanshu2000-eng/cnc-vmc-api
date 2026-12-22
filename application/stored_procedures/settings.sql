@@ -202,7 +202,6 @@ BEGIN
     FROM (
         SELECT
             username,
-            password,
             server,
             default_sender,
             port,
@@ -258,7 +257,7 @@ DECLARE
     v_use_tls BOOLEAN := (local_result ->> 'use_tls')::BOOLEAN;
     v_use_ssl BOOLEAN := (local_result ->> 'use_ssl')::BOOLEAN;
 BEGIN
-    
+
     SELECT id INTO v_id FROM settings ORDER BY id ASC LIMIT 1;
 
     UPDATE settings

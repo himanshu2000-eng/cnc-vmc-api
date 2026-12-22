@@ -1,4 +1,4 @@
-"""Independent database initialization script for Industry ERP Admin API.
+"""Independent database initialization script for Nexora ERP Admin API.
 
 Creates SQLAlchemy tables, installs stored procedures, and seeds baseline
 master data (user types, roles, subscription statuses, payment type masters,
@@ -26,6 +26,7 @@ def load_stored_procedures(conn):
     sql_files = sorted(glob.glob(os.path.join(sp_dir, "*.sql")))
     raw_conn = conn.connection
     with raw_conn.cursor() as cur:
+        cur.execute("SET LOCAL check_function_bodies = off")
         for sql_file in sql_files:
             with open(sql_file, "r", encoding="utf-8") as fh:
                 sql_content = fh.read().strip()
@@ -100,7 +101,7 @@ def seed_master_data(conn):
     # 6. Default Settings row
     conn.execute(text("""
         INSERT INTO settings (name, tagline, reporting_company_name)
-        SELECT 'Industry ERP', 'Enterprise Resource Planning SaaS', 'Industry ERP Platform'
+        SELECT 'Nexora ERP', 'Enterprise Resource Planning SaaS', 'Nexora ERP Platform'
         WHERE NOT EXISTS (SELECT 1 FROM settings);
     """))
 
