@@ -46,8 +46,14 @@ from sqlalchemy import (
 )
 
 from application import Base
-from services.crypto_service import decrypt_data
 from services.db_service import DatabaseHandler
+from services.rbac_service import (
+    CncAuthContext,
+    check_branch_access,
+    get_cnc_context,
+    require_permission,
+    resolve_auth_context,
+)
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -337,183 +343,28 @@ ws_manager = ShopFloorConnectionManager()
 # ---------------------------------------------------------------------------
 
 
-@dataclass
-class CncAuthContext:
-    user_id: int
-    user_name: str
-    email: str
-    user_type: str
-    role_name: str
-    industry_id: int
-    industry_name: str
-    branch_id: int | None
-    is_admin: bool
-    is_manager: bool
-
-
-async def resolve_auth_context(raw_token: str | None) -> CncAuthContext:
-    if not raw_token:
-        raise HTTPException(status_code=401, detail="Authentication required.")
-    try:
-        token_value = decrypt_data(raw_token)
-    except Exception:
-        raise HTTPException(status_code=401, detail="Invalid authentication token.") from None
-
-    async with DatabaseHandler.acquire() as conn:
-        user_row = await conn.fetchrow(
-            """
-            SELECT
-                mu.id AS user_id,
-                mu.name AS user_name,
-                mu.email,
-                mu.industry_id,
-                mu.selected_branch_id,
-                LOWER(COALESCE(ut.name, '')) AS user_type,
-                COALESCE(ur_rel.name, ur.name, '') AS role_name,
-                COALESCE(ur_rel.client_manage_users, ur.client_manage_users, FALSE) AS can_manage_users,
-                COALESCE(ur_rel.client_manage_configuration, ur.client_manage_configuration, FALSE) AS can_manage_config
-            FROM login_token lt
-            JOIN mobile_users mu ON mu.id = lt.mobile_users_id
-            LEFT JOIN user_type ut ON ut.id = mu.type_id
-            LEFT JOIN mobile_users_industry_rel rel
-              ON rel.mobile_user_id = mu.id AND rel.industry_id = mu.industry_id
-            LEFT JOIN user_role ur_rel ON ur_rel.id = rel.user_role_id
-            LEFT JOIN user_role ur ON ur.id = mu.user_role_id
-            WHERE lt.token = $1
-              AND lt.expired_at > (now() AT TIME ZONE 'UTC')
-              AND COALESCE(mu.is_active, FALSE) IS TRUE
-            ORDER BY lt.id DESC
-            LIMIT 1
-            """,
-            token_value,
-        )
-        if not user_row:
-            raise HTTPException(status_code=401, detail="Session expired or invalid.")
-
-        is_admin = user_row["user_type"] == "admin"
-        industry_id: int | None = user_row["industry_id"]
-        role_name = str(user_row["role_name"] or "").strip()
-
-        if not is_admin and industry_id is None:
-            # Resolve first active-subscription industry assigned to this client user.
-            rel_row = await conn.fetchrow(
-                """
-                SELECT rel.industry_id, COALESCE(ur.name, '') AS role_name
-                FROM mobile_users_industry_rel rel
-                LEFT JOIN user_role ur ON ur.id = rel.user_role_id
-                LEFT JOIN subscriptions s ON s.industry_id = rel.industry_id
-                LEFT JOIN subscriptions_status_master st ON st.id = s.status_id
-                WHERE rel.mobile_user_id = $1
-                ORDER BY
-                    CASE WHEN LOWER(TRIM(COALESCE(st.name, ''))) IN ('active', 'live')
-                              AND s.end_date > CURRENT_DATE THEN 0 ELSE 1 END,
-                    rel.id ASC
-                LIMIT 1
-                """,
-                user_row["user_id"],
-            )
-            if rel_row:
-                industry_id = rel_row["industry_id"]
-                if not role_name:
-                    role_name = str(rel_row["role_name"] or "").strip()
-                await conn.execute(
-                    "UPDATE mobile_users SET industry_id = $1 WHERE id = $2",
-                    industry_id,
-                    user_row["user_id"],
-                )
-
-        if industry_id is None:
-            raise HTTPException(
-                status_code=400,
-                detail="Select an industry in the top bar before opening Shop Floor.",
-            )
-
-        if not is_admin:
-            sub_ok = await conn.fetchval(
-                """
-                SELECT 1
-                FROM subscriptions s
-                JOIN subscriptions_status_master st ON st.id = s.status_id
-                WHERE s.industry_id = $1
-                  AND LOWER(TRIM(st.name)) IN ('active', 'live')
-                  AND s.end_date > CURRENT_DATE
-                LIMIT 1
-                """,
-                industry_id,
-            )
-            if not sub_ok:
-                raise HTTPException(
-                    status_code=403,
-                    detail="An active subscription is required for this industry.",
-                )
-            # Re-verify user still belongs to this industry (or falls back to role on mobile_users).
-            rel_role = await conn.fetchrow(
-                """
-                SELECT ur.name AS role_name,
-                       COALESCE(ur.client_manage_users, FALSE) AS can_manage_users,
-                       COALESCE(ur.client_manage_configuration, FALSE) AS can_manage_config
-                FROM mobile_users_industry_rel rel
-                LEFT JOIN user_role ur ON ur.id = rel.user_role_id
-                WHERE rel.mobile_user_id = $1 AND rel.industry_id = $2
-                LIMIT 1
-                """,
-                user_row["user_id"],
-                industry_id,
-            )
-            if not rel_role:
-                raise HTTPException(status_code=403, detail="User is not assigned to this industry.")
-            role_name = str(rel_role["role_name"] or role_name).strip()
-            can_manage = bool(rel_role["can_manage_users"] or rel_role["can_manage_config"])
-        else:
-            can_manage = True
-
-        industry_name = await conn.fetchval(
-            "SELECT name FROM industry WHERE id = $1",
-            industry_id,
-        )
-        if not industry_name:
-            raise HTTPException(status_code=404, detail="Selected industry was not found.")
-
-        branch_id = user_row["selected_branch_id"]
-        if branch_id is not None:
-            valid_branch = await conn.fetchval(
-                """
-                SELECT 1 FROM industry_branch
-                WHERE id = $1 AND industry_id = $2 AND COALESCE(is_deleted, FALSE) IS FALSE
-                """,
-                branch_id,
-                industry_id,
-            )
-            if not valid_branch:
-                branch_id = None
-
-    normalized_role = role_name.lower()
-    is_manager = is_admin or normalized_role in {"owner", "manager"} or can_manage
-
-    return CncAuthContext(
-        user_id=int(user_row["user_id"]),
-        user_name=str(user_row["user_name"]),
-        email=str(user_row["email"]),
-        user_type="admin" if is_admin else "client",
-        role_name=role_name or ("Super Admin" if is_admin else "User"),
-        industry_id=int(industry_id),
-        industry_name=str(industry_name),
-        branch_id=int(branch_id) if branch_id is not None else None,
-        is_admin=is_admin,
-        is_manager=is_manager,
+def _has_broad_floor_view(ctx: CncAuthContext) -> bool:
+    """True when the user can see all machines/jobs/sessions in their authorized scope."""
+    return (
+        ctx.is_admin
+        or ctx.has_permission("cnc.report.view")
+        or ctx.has_permission("cnc.machine.create")
+        or ctx.has_permission("cnc.machine.edit")
+        or ctx.has_permission("cnc.machine.assign")
+        or ctx.has_permission("cnc.job.create")
+        or ctx.has_permission("cnc.job.edit")
+        or ctx.has_permission("cnc.job.assign")
+        or ctx.has_permission("cnc.session.force_stop")
     )
 
 
-async def get_cnc_context(request: Request) -> CncAuthContext:
-    return await resolve_auth_context(request.headers.get("auth-token"))
-
-
-def require_manager(ctx: CncAuthContext) -> None:
-    if not ctx.is_manager:
-        raise HTTPException(
-            status_code=403,
-            detail="Only Owner, Manager, or Admin can perform this action.",
-        )
+def _branch_sql_clause(ctx: CncAuthContext, alias: str, params: list[Any]) -> str | None:
+    if ctx.allowed_branch_ids is None:
+        return None
+    if not ctx.allowed_branch_ids:
+        return "1=0"
+    params.append(ctx.allowed_branch_ids)
+    return f"{alias}.branch_id = ANY(${len(params)}::int[])"
 
 
 def _iso(dt: datetime | date | None) -> str | None:
@@ -785,12 +636,15 @@ async def get_me(ctx: CncAuthContext = Depends(get_cnc_context)) -> dict[str, An
             "user_name": ctx.user_name,
             "email": ctx.email,
             "user_type": ctx.user_type,
+            "role_id": ctx.role_id,
             "role_name": ctx.role_name,
             "industry_id": ctx.industry_id,
             "industry_name": ctx.industry_name,
             "branch_id": ctx.branch_id,
+            "allowed_branch_ids": ctx.allowed_branch_ids,
             "is_admin": ctx.is_admin,
             "is_manager": ctx.is_manager,
+            "effective_permissions": sorted(ctx.permissions),
             "assigned_machine_count": int(assigned_count or 0),
             "pending_job_count": int(pending_jobs_count or 0),
             "active_session": _serialize_session(active_row) if active_row else None,
@@ -801,7 +655,16 @@ async def get_me(ctx: CncAuthContext = Depends(get_cnc_context)) -> dict[str, An
 
 @router.get("/operators")
 async def list_operators(ctx: CncAuthContext = Depends(get_cnc_context)) -> dict[str, Any]:
-    require_manager(ctx)
+    if not (
+        ctx.has_permission("cnc.machine.assign")
+        or ctx.has_permission("cnc.job.assign")
+        or ctx.has_permission("cnc.permission.manage")
+        or ctx.has_permission("cnc.report.view")
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="Permission denied: requires assignment or reporting permission.",
+        )
     async with DatabaseHandler.acquire() as conn:
         rows = await conn.fetch(
             """
@@ -852,19 +715,24 @@ async def list_operators(ctx: CncAuthContext = Depends(get_cnc_context)) -> dict
 @router.get("/dashboard")
 async def get_dashboard(
     machine_type: str | None = Query(default=None),
-    ctx: CncAuthContext = Depends(get_cnc_context),
+    ctx: CncAuthContext = Depends(require_permission("cnc.dashboard.view")),
 ) -> dict[str, Any]:
     normalized_type = machine_type.upper().strip() if machine_type else None
     if normalized_type and normalized_type not in {"CNC", "VMC"}:
         raise HTTPException(status_code=400, detail="machine_type must be CNC or VMC.")
 
+    broad_view = _has_broad_floor_view(ctx)
+
     async with DatabaseHandler.acquire() as conn:
         machine_params: list[Any] = [ctx.industry_id]
         machine_filter = "WHERE m.industry_id = $1 AND m.is_deleted IS FALSE"
+        branch_clause_m = _branch_sql_clause(ctx, "m", machine_params)
+        if branch_clause_m:
+            machine_filter += f" AND {branch_clause_m}"
         if normalized_type:
             machine_params.append(normalized_type)
             machine_filter += f" AND m.machine_type = ${len(machine_params)}"
-        if not ctx.is_manager:
+        if not broad_view:
             machine_params.append(ctx.user_id)
             machine_filter += f" AND EXISTS (SELECT 1 FROM cnc_machine_user_rel ur WHERE ur.machine_id = m.id AND ur.user_id = ${len(machine_params)})"
 
@@ -886,7 +754,9 @@ async def get_dashboard(
             ctx.industry_id,
         )
         active_sessions = [_serialize_session(r) for r in active_rows]
-        if not ctx.is_manager:
+        if ctx.allowed_branch_ids is not None:
+            active_sessions = [s for s in active_sessions if check_branch_access(ctx, s["branch_id"])]
+        if not broad_view:
             active_sessions = [s for s in active_sessions if s["machine_id"] in machine_ids or s["user_id"] == ctx.user_id]
 
         sessions_by_machine: dict[int, list[dict[str, Any]]] = defaultdict(list)
@@ -925,7 +795,10 @@ async def get_dashboard(
         # Job KPIs
         job_filter = "WHERE j.industry_id = $1 AND j.is_deleted IS FALSE"
         job_params: list[Any] = [ctx.industry_id]
-        if not ctx.is_manager:
+        branch_clause_j = _branch_sql_clause(ctx, "j", job_params)
+        if branch_clause_j:
+            job_filter += f" AND {branch_clause_j}"
+        if not broad_view:
             job_params.append(ctx.user_id)
             job_filter += f" AND EXISTS (SELECT 1 FROM cnc_job_user_rel jr WHERE jr.job_id = j.id AND jr.user_id = ${len(job_params)})"
 
@@ -961,9 +834,12 @@ async def get_dashboard(
 
         recent_filter = "WHERE s.industry_id = $1"
         recent_params: list[Any] = [ctx.industry_id]
-        if not ctx.is_manager:
+        branch_clause_s = _branch_sql_clause(ctx, "s", recent_params)
+        if branch_clause_s:
+            recent_filter += f" AND {branch_clause_s}"
+        if not broad_view:
             recent_params.append(ctx.user_id)
-            recent_filter += " AND s.user_id = $2"
+            recent_filter += f" AND s.user_id = ${len(recent_params)}"
         recent_rows = await conn.fetch(
             f"{SESSION_SELECT_SQL} {recent_filter} ORDER BY s.started_at DESC LIMIT 12",
             *recent_params,
@@ -988,9 +864,12 @@ async def get_dashboard(
         # Breaks summary & lists
         break_filter = "WHERE b.industry_id = $1"
         break_params: list[Any] = [ctx.industry_id]
-        if not ctx.is_manager:
+        branch_clause_b = _branch_sql_clause(ctx, "b", break_params)
+        if branch_clause_b:
+            break_filter += f" AND {branch_clause_b}"
+        if not broad_view:
             break_params.append(ctx.user_id)
-            break_filter += " AND b.user_id = $2"
+            break_filter += f" AND b.user_id = ${len(break_params)}"
 
         break_stats = await conn.fetchrow(
             f"""
@@ -1138,23 +1017,27 @@ async def list_machines(
     machine_type: str | None = Query(default=None),
     search: str | None = Query(default=None),
     include_inactive: bool = Query(default=True),
-    ctx: CncAuthContext = Depends(get_cnc_context),
+    ctx: CncAuthContext = Depends(require_permission("cnc.machine.view")),
 ) -> dict[str, Any]:
+    broad_view = _has_broad_floor_view(ctx)
     params: list[Any] = [ctx.industry_id]
     clauses = ["m.industry_id = $1", "m.is_deleted IS FALSE"]
+    bc = _branch_sql_clause(ctx, "m", params)
+    if bc:
+        clauses.append(bc)
     if machine_type:
         norm = machine_type.upper().strip()
         if norm not in {"CNC", "VMC"}:
             raise HTTPException(status_code=400, detail="machine_type must be CNC or VMC.")
         params.append(norm)
         clauses.append(f"m.machine_type = ${len(params)}")
-    if not include_inactive or not ctx.is_manager:
+    if not include_inactive or not broad_view:
         clauses.append("m.is_active IS TRUE")
     if search:
         params.append(f"%{search.strip()}%")
         idx = len(params)
         clauses.append(f"(m.name ILIKE ${idx} OR m.code ILIKE ${idx} OR COALESCE(m.model_number, '') ILIKE ${idx})")
-    if not ctx.is_manager:
+    if not broad_view:
         params.append(ctx.user_id)
         clauses.append(
             f"EXISTS (SELECT 1 FROM cnc_machine_user_rel ur WHERE ur.machine_id = m.id AND ur.user_id = ${len(params)})"
@@ -1213,9 +1096,8 @@ async def list_machines(
 @router.post("/machines")
 async def create_machine(
     body: CreateMachineRequest,
-    ctx: CncAuthContext = Depends(get_cnc_context),
+    ctx: CncAuthContext = Depends(require_permission("cnc.machine.create")),
 ) -> dict[str, Any]:
-    require_manager(ctx)
     code = body.code.strip().upper()
     async with DatabaseHandler.acquire() as conn:
         async with conn.transaction():
@@ -1277,9 +1159,10 @@ async def create_machine(
 async def update_machine(
     machine_id: int,
     body: UpdateMachineRequest,
-    ctx: CncAuthContext = Depends(get_cnc_context),
+    ctx: CncAuthContext = Depends(require_permission("cnc.machine.edit")),
 ) -> dict[str, Any]:
-    require_manager(ctx)
+    if body.assigned_user_ids is not None and not ctx.has_permission("cnc.machine.assign"):
+        raise HTTPException(status_code=403, detail="Permission denied: requires 'cnc.machine.assign'.")
     async with DatabaseHandler.acquire() as conn:
         async with conn.transaction():
             existing = await conn.fetchrow(
@@ -1287,7 +1170,7 @@ async def update_machine(
                 machine_id,
                 ctx.industry_id,
             )
-            if not existing:
+            if not existing or not check_branch_access(ctx, existing["branch_id"]):
                 raise HTTPException(status_code=404, detail="Machine not found.")
 
             code = body.code.strip().upper() if body.code is not None else existing["code"]
@@ -1347,17 +1230,16 @@ async def update_machine(
 async def assign_machine_users(
     machine_id: int,
     body: AssignUsersRequest,
-    ctx: CncAuthContext = Depends(get_cnc_context),
+    ctx: CncAuthContext = Depends(require_permission("cnc.machine.assign")),
 ) -> dict[str, Any]:
-    require_manager(ctx)
     async with DatabaseHandler.acquire() as conn:
         async with conn.transaction():
-            exists = await conn.fetchval(
-                "SELECT 1 FROM cnc_machine WHERE id = $1 AND industry_id = $2 AND is_deleted IS FALSE",
+            existing_branch = await conn.fetchrow(
+                "SELECT branch_id FROM cnc_machine WHERE id = $1 AND industry_id = $2 AND is_deleted IS FALSE",
                 machine_id,
                 ctx.industry_id,
             )
-            if not exists:
+            if not existing_branch or not check_branch_access(ctx, existing_branch["branch_id"]):
                 raise HTTPException(status_code=404, detail="Machine not found.")
             valid_users = await _validate_industry_users(conn, ctx.industry_id, body.user_ids)
             await conn.execute(
@@ -1384,17 +1266,16 @@ async def assign_machine_users(
 @router.delete("/machines/{machine_id}")
 async def delete_machine(
     machine_id: int,
-    ctx: CncAuthContext = Depends(get_cnc_context),
+    ctx: CncAuthContext = Depends(require_permission("cnc.machine.delete")),
 ) -> dict[str, Any]:
-    require_manager(ctx)
     async with DatabaseHandler.acquire() as conn:
         async with conn.transaction():
-            exists = await conn.fetchval(
-                "SELECT 1 FROM cnc_machine WHERE id = $1 AND industry_id = $2 AND is_deleted IS FALSE",
+            existing_branch = await conn.fetchrow(
+                "SELECT branch_id FROM cnc_machine WHERE id = $1 AND industry_id = $2 AND is_deleted IS FALSE",
                 machine_id,
                 ctx.industry_id,
             )
-            if not exists:
+            if not existing_branch or not check_branch_access(ctx, existing_branch["branch_id"]):
                 raise HTTPException(status_code=404, detail="Machine not found.")
             running = await conn.fetchval(
                 "SELECT 1 FROM cnc_work_session WHERE industry_id = $1 AND machine_id = $2 AND status = 'running' LIMIT 1",
@@ -1439,10 +1320,14 @@ async def list_jobs(
     search: str | None = Query(default=None),
     assigned_to_me: bool = Query(default=False),
     machine_id: int | None = Query(default=None),
-    ctx: CncAuthContext = Depends(get_cnc_context),
+    ctx: CncAuthContext = Depends(require_permission("cnc.job.view")),
 ) -> dict[str, Any]:
+    broad_view = _has_broad_floor_view(ctx)
     params: list[Any] = [ctx.industry_id]
     clauses = ["j.industry_id = $1", "j.is_deleted IS FALSE"]
+    bc = _branch_sql_clause(ctx, "j", params)
+    if bc:
+        clauses.append(bc)
     if status:
         norm_status = status.lower().strip()
         if norm_status not in {"pending", "in_progress", "paused", "completed", "cancelled"}:
@@ -1462,7 +1347,7 @@ async def list_jobs(
         params.append(f"%{search.strip()}%")
         idx = len(params)
         clauses.append(f"(j.job_code ILIKE ${idx} OR j.title ILIKE ${idx} OR COALESCE(j.part_number, '') ILIKE ${idx})")
-    if not ctx.is_manager or assigned_to_me:
+    if not broad_view or assigned_to_me:
         params.append(ctx.user_id)
         clauses.append(
             f"EXISTS (SELECT 1 FROM cnc_job_user_rel jr WHERE jr.job_id = j.id AND jr.user_id = ${len(params)})"
@@ -1584,7 +1469,7 @@ async def list_jobs(
 @router.get("/jobs/{job_id}")
 async def get_job_detail(
     job_id: int,
-    ctx: CncAuthContext = Depends(get_cnc_context),
+    ctx: CncAuthContext = Depends(require_permission("cnc.job.view")),
 ) -> dict[str, Any]:
     async with DatabaseHandler.acquire() as conn:
         row = await conn.fetchrow(
@@ -1598,9 +1483,9 @@ async def get_job_detail(
             job_id,
             ctx.industry_id,
         )
-        if not row:
+        if not row or not check_branch_access(ctx, row["branch_id"]):
             raise HTTPException(status_code=404, detail="Job not found.")
-        if not ctx.is_manager:
+        if not _has_broad_floor_view(ctx):
             assigned = await conn.fetchval(
                 "SELECT 1 FROM cnc_job_user_rel WHERE job_id = $1 AND user_id = $2 AND industry_id = $3",
                 job_id,
@@ -1679,9 +1564,8 @@ async def get_job_detail(
 @router.post("/jobs")
 async def create_job(
     body: CreateJobRequest,
-    ctx: CncAuthContext = Depends(get_cnc_context),
+    ctx: CncAuthContext = Depends(require_permission("cnc.job.create")),
 ) -> dict[str, Any]:
-    require_manager(ctx)
     async with DatabaseHandler.acquire() as conn:
         async with conn.transaction():
             job_code = (
@@ -1756,7 +1640,21 @@ async def update_job(
     body: UpdateJobRequest,
     ctx: CncAuthContext = Depends(get_cnc_context),
 ) -> dict[str, Any]:
-    require_manager(ctx)
+    provided_fields = body.model_dump(exclude_unset=True)
+    field_keys = set(provided_fields.keys())
+    if not ctx.has_permission("cnc.job.edit"):
+        if field_keys == {"status"} and ctx.has_permission("cnc.job.status.update"):
+            pass
+        elif field_keys == {"assigned_user_ids"} and ctx.has_permission("cnc.job.assign"):
+            pass
+        elif field_keys == {"status", "assigned_user_ids"} and ctx.has_permission("cnc.job.status.update") and ctx.has_permission("cnc.job.assign"):
+            pass
+        else:
+            raise HTTPException(status_code=403, detail="Permission denied: requires 'cnc.job.edit'.")
+    if "status" in field_keys and not (ctx.has_permission("cnc.job.status.update") or ctx.has_permission("cnc.job.edit")):
+        raise HTTPException(status_code=403, detail="Permission denied: requires 'cnc.job.status.update'.")
+    if "assigned_user_ids" in field_keys and not ctx.has_permission("cnc.job.assign"):
+        raise HTTPException(status_code=403, detail="Permission denied: requires 'cnc.job.assign'.")
     async with DatabaseHandler.acquire() as conn:
         async with conn.transaction():
             existing = await conn.fetchrow(
@@ -1764,7 +1662,7 @@ async def update_job(
                 job_id,
                 ctx.industry_id,
             )
-            if not existing:
+            if not existing or not check_branch_access(ctx, existing["branch_id"]):
                 raise HTTPException(status_code=404, detail="Job not found.")
             job_code = body.job_code.strip().upper() if body.job_code is not None else existing["job_code"]
             if job_code != existing["job_code"]:
@@ -1854,17 +1752,16 @@ async def update_job(
 async def assign_job_users(
     job_id: int,
     body: AssignUsersRequest,
-    ctx: CncAuthContext = Depends(get_cnc_context),
+    ctx: CncAuthContext = Depends(require_permission("cnc.job.assign")),
 ) -> dict[str, Any]:
-    require_manager(ctx)
     async with DatabaseHandler.acquire() as conn:
         async with conn.transaction():
-            exists = await conn.fetchval(
-                "SELECT 1 FROM cnc_job WHERE id = $1 AND industry_id = $2 AND is_deleted IS FALSE",
+            existing_branch = await conn.fetchrow(
+                "SELECT branch_id FROM cnc_job WHERE id = $1 AND industry_id = $2 AND is_deleted IS FALSE",
                 job_id,
                 ctx.industry_id,
             )
-            if not exists:
+            if not existing_branch or not check_branch_access(ctx, existing_branch["branch_id"]):
                 raise HTTPException(status_code=404, detail="Job not found.")
             valid_users = await _validate_industry_users(conn, ctx.industry_id, body.user_ids)
             await conn.execute(
@@ -1891,17 +1788,16 @@ async def assign_job_users(
 @router.delete("/jobs/{job_id}")
 async def delete_job(
     job_id: int,
-    ctx: CncAuthContext = Depends(get_cnc_context),
+    ctx: CncAuthContext = Depends(require_permission("cnc.job.delete")),
 ) -> dict[str, Any]:
-    require_manager(ctx)
     async with DatabaseHandler.acquire() as conn:
         async with conn.transaction():
-            exists = await conn.fetchval(
-                "SELECT 1 FROM cnc_job WHERE id = $1 AND industry_id = $2 AND is_deleted IS FALSE",
+            existing_branch = await conn.fetchrow(
+                "SELECT branch_id FROM cnc_job WHERE id = $1 AND industry_id = $2 AND is_deleted IS FALSE",
                 job_id,
                 ctx.industry_id,
             )
-            if not exists:
+            if not existing_branch or not check_branch_access(ctx, existing_branch["branch_id"]):
                 raise HTTPException(status_code=404, detail="Job not found.")
             running = await conn.fetchval(
                 "SELECT 1 FROM cnc_work_session WHERE industry_id = $1 AND job_id = $2 AND status = 'running' LIMIT 1",
@@ -1927,10 +1823,14 @@ async def list_sessions(
     machine_id: int | None = Query(default=None),
     user_id: int | None = Query(default=None),
     limit: int = Query(default=50, ge=1, le=200),
-    ctx: CncAuthContext = Depends(get_cnc_context),
+    ctx: CncAuthContext = Depends(require_permission("cnc.session.view")),
 ) -> dict[str, Any]:
+    broad_view = _has_broad_floor_view(ctx)
     params: list[Any] = [ctx.industry_id]
     clauses = ["s.industry_id = $1"]
+    bc = _branch_sql_clause(ctx, "s", params)
+    if bc:
+        clauses.append(bc)
     if status:
         norm = status.lower().strip()
         if norm not in {"running", "stopped"}:
@@ -1943,7 +1843,7 @@ async def list_sessions(
     if machine_id is not None:
         params.append(machine_id)
         clauses.append(f"s.machine_id = ${len(params)}")
-    if not ctx.is_manager:
+    if not broad_view:
         params.append(ctx.user_id)
         clauses.append(f"s.user_id = ${len(params)}")
     elif user_id is not None:
@@ -1962,7 +1862,7 @@ async def list_sessions(
 @router.post("/sessions/start")
 async def start_work_session(
     body: StartSessionRequest,
-    ctx: CncAuthContext = Depends(get_cnc_context),
+    ctx: CncAuthContext = Depends(require_permission("cnc.session.start")),
 ) -> dict[str, Any]:
     async with DatabaseHandler.acquire() as conn:
         async with conn.transaction():
@@ -1982,7 +1882,7 @@ async def start_work_session(
                 body.job_id,
                 ctx.industry_id,
             )
-            if not job:
+            if not job or not check_branch_access(ctx, job["branch_id"]):
                 raise HTTPException(status_code=404, detail="Job not found.")
             if job["status"] in {"completed", "cancelled"}:
                 raise HTTPException(status_code=400, detail=f"Cannot start a {job['status']} job.")
@@ -1992,12 +1892,12 @@ async def start_work_session(
                 body.machine_id,
                 ctx.industry_id,
             )
-            if not machine:
+            if not machine or not check_branch_access(ctx, machine["branch_id"]):
                 raise HTTPException(status_code=404, detail="Machine not found.")
             if not machine["is_active"]:
                 raise HTTPException(status_code=400, detail="Selected machine is currently inactive.")
 
-            if not ctx.is_manager:
+            if not _has_broad_floor_view(ctx):
                 job_assigned = await conn.fetchval(
                     "SELECT 1 FROM cnc_job_user_rel WHERE industry_id = $1 AND job_id = $2 AND user_id = $3",
                     ctx.industry_id,
@@ -2094,12 +1994,15 @@ async def stop_work_session(
                     ctx.industry_id,
                     ctx.user_id,
                 )
-            if not sess:
+            if not sess or not check_branch_access(ctx, sess["branch_id"]):
                 raise HTTPException(status_code=404, detail="Running work session not found.")
             if sess["status"] != "running":
                 raise HTTPException(status_code=409, detail="Work session is already stopped.")
-            if not ctx.is_manager and int(sess["user_id"]) != ctx.user_id:
-                raise HTTPException(status_code=403, detail="You can only stop your own work session.")
+            if int(sess["user_id"]) == ctx.user_id:
+                if not (ctx.has_permission("cnc.session.stop_own") or ctx.has_permission("cnc.session.force_stop")):
+                    raise HTTPException(status_code=403, detail="Permission denied: requires 'cnc.session.stop_own'.")
+            elif not ctx.has_permission("cnc.session.force_stop"):
+                raise HTTPException(status_code=403, detail="Permission denied: requires 'cnc.session.force_stop'.")
 
             now = datetime.now(UTC)
             started = sess["started_at"]
@@ -2222,10 +2125,14 @@ async def list_breaks(
     user_id: int | None = Query(default=None),
     reason: str | None = Query(default=None),
     limit: int = Query(default=100, ge=1, le=200),
-    ctx: CncAuthContext = Depends(get_cnc_context),
+    ctx: CncAuthContext = Depends(require_permission("cnc.break.view")),
 ) -> dict[str, Any]:
+    broad_view = _has_broad_floor_view(ctx)
     params: list[Any] = [ctx.industry_id]
     clauses = ["b.industry_id = $1"]
+    bc = _branch_sql_clause(ctx, "b", params)
+    if bc:
+        clauses.append(bc)
     if status:
         norm = status.lower().strip()
         if norm not in {"active", "ended"}:
@@ -2241,7 +2148,7 @@ async def list_breaks(
     if reason:
         params.append(reason.strip())
         clauses.append(f"LOWER(b.reason) = LOWER(${len(params)})")
-    if not ctx.is_manager:
+    if not broad_view:
         params.append(ctx.user_id)
         clauses.append(f"b.user_id = ${len(params)}")
     elif user_id is not None:
@@ -2273,6 +2180,9 @@ async def shopfloor_ws(websocket: WebSocket) -> None:
             await websocket.close(code=4401, reason="Expected auth message.")
             return
         ctx = await resolve_auth_context(str(payload.get("token") or ""))
+        if not (ctx.has_permission("cnc.dashboard.view") or ctx.has_permission("cnc.session.view")):
+            await websocket.close(code=4403, reason="Permission denied for live shop-floor stream.")
+            return
         await ws_manager.connect(ctx.industry_id, websocket)
         await websocket.send_text(json.dumps({
             "type": "connected",

@@ -175,6 +175,7 @@ from application.models import (
     ledger_types,
     product_category,
     profit_and_loss,
+    rbac,
     sales_register_report,
     shift_templates,
     state_master,
@@ -214,4 +215,5 @@ app.include_router(tax_statement.router)
 app.include_router(cash_flow_statement.router)
 app.include_router(sales_register_report.router)
 app.include_router(shift_templates.router)
+app.include_router(rbac.router)
 app.include_router(cnc_shopfloor.router)

@@ -209,6 +209,69 @@ def seed_master_data(conn):
         WHERE NOT EXISTS (SELECT 1 FROM user_role WHERE LOWER(TRIM(name)) = 'user' AND industry_id IS NULL);
     """), {"tid": client_type_id})
 
+    conn.execute(text("""
+        INSERT INTO user_role (name, type_id, industry_id, is_template)
+        SELECT 'Supervisor', :tid, NULL, FALSE
+        WHERE NOT EXISTS (SELECT 1 FROM user_role WHERE LOWER(TRIM(name)) = 'supervisor' AND industry_id IS NULL);
+    """), {"tid": client_type_id})
+
+    conn.execute(text("""
+        INSERT INTO user_role (name, type_id, industry_id, is_template)
+        SELECT 'Quality Inspector', :tid, NULL, FALSE
+        WHERE NOT EXISTS (SELECT 1 FROM user_role WHERE LOWER(TRIM(name)) = 'quality inspector' AND industry_id IS NULL);
+    """), {"tid": client_type_id})
+
+    # Seed RBAC permission registry & default role permissions (idempotent).
+    from services.rbac_service import DEFAULT_ROLE_PERMISSIONS, PERMISSION_REGISTRY
+
+    for key, module, resource, action, description, is_reserved in PERMISSION_REGISTRY:
+        conn.execute(text("""
+            INSERT INTO permissions (permission_key, module, resource, action, description, is_reserved, is_active, created_at)
+            VALUES (:k, :m, :r, :a, :d, :res, :act, now())
+            ON CONFLICT (permission_key) DO NOTHING
+        """), {
+            "k": key, "m": module, "r": resource, "a": action,
+            "d": description, "res": is_reserved, "act": not is_reserved,
+        })
+
+    # Ensure models registry contains RBAC audit targets.
+    for audit_model in ("permissions", "role_permissions", "user_permission_overrides"):
+        conn.execute(text("""
+            INSERT INTO models (model_name, num_columns, num_rows, table_size_kb)
+            SELECT :m, 0, 0, 0.0
+            WHERE NOT EXISTS (SELECT 1 FROM models WHERE model_name = :m)
+        """), {"m": audit_model})
+
+    perm_ids = {
+        r[0]: r[1]
+        for r in conn.execute(text("SELECT permission_key, id FROM permissions")).all()
+    }
+    for role_name_lower, perm_keys in DEFAULT_ROLE_PERMISSIONS.items():
+        role_id = conn.execute(text("""
+            SELECT id FROM user_role
+            WHERE LOWER(TRIM(name)) = :rn AND industry_id IS NULL
+            ORDER BY id ASC LIMIT 1
+        """), {"rn": role_name_lower}).scalar()
+        if role_id is None:
+            continue
+        # Only seed defaults for a role that does not yet have any role_permissions rows,
+        # so re-running init_db.py never overwrites customized production permissions.
+        existing_count = conn.execute(
+            text("SELECT COUNT(*) FROM role_permissions WHERE role_id = :rid"),
+            {"rid": role_id},
+        ).scalar_one()
+        if int(existing_count) > 0:
+            continue
+        for pkey in perm_keys:
+            pid = perm_ids.get(pkey)
+            if pid is None:
+                continue
+            conn.execute(text("""
+                INSERT INTO role_permissions (role_id, permission_id, is_allowed, created_at, updated_at)
+                VALUES (:rid, :pid, TRUE, now(), now())
+                ON CONFLICT (role_id, permission_id) DO NOTHING
+            """), {"rid": role_id, "pid": pid})
+
     # 6. Default Settings row
     conn.execute(text("""
         INSERT INTO settings (name, tagline, reporting_company_name)
