@@ -21,6 +21,16 @@ class DatabaseHandler:
 
     @classmethod
     @asynccontextmanager
+    async def acquire(cls):
+        """Acquire a pooled asyncpg connection, initializing if needed on the current loop."""
+        import asyncio
+        if cls._pool is None or cls._loop != asyncio.get_running_loop():
+            await cls.init_pool()
+        async with cls._pool.acquire() as conn:
+            yield conn
+
+    @classmethod
+    @asynccontextmanager
     async def transaction(cls):
         """
         Async context manager to execute multiple queries in a single database transaction.

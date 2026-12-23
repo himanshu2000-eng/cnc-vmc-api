@@ -71,6 +71,7 @@ model_files = [
     "sales_register_report",
     "reference_master_tables",
     "shift_templates",
+    "cnc_shopfloor",
 ]
 
 for _model_file in model_files:

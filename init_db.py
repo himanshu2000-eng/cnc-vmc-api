@@ -168,9 +168,45 @@ def seed_master_data(conn):
     """), {"tid": admin_type_id})
 
     conn.execute(text("""
-        INSERT INTO user_role (name, type_id, industry_id, is_template)
-        SELECT 'Owner', :tid, NULL, FALSE
+        INSERT INTO user_role (
+            name, type_id, industry_id, is_template,
+            client_view_roles, client_manage_roles,
+            client_view_users, client_manage_users,
+            client_view_branches, client_manage_branches,
+            client_view_configuration, client_manage_configuration
+        )
+        SELECT 'Owner', :tid, NULL, FALSE, TRUE, TRUE, TRUE, TRUE, TRUE, TRUE, TRUE, TRUE
         WHERE NOT EXISTS (SELECT 1 FROM user_role WHERE LOWER(TRIM(name)) = 'owner' AND industry_id IS NULL);
+    """), {"tid": client_type_id})
+
+    conn.execute(text("""
+        UPDATE user_role
+        SET client_view_roles = TRUE,
+            client_manage_roles = TRUE,
+            client_view_users = TRUE,
+            client_manage_users = TRUE,
+            client_view_branches = TRUE,
+            client_manage_branches = TRUE,
+            client_view_configuration = TRUE,
+            client_manage_configuration = TRUE
+        WHERE LOWER(TRIM(name)) = 'owner' AND industry_id IS NULL
+          AND NOT COALESCE(client_manage_users, FALSE)
+          AND NOT COALESCE(client_manage_roles, FALSE);
+    """))
+
+    conn.execute(text("""
+        INSERT INTO user_role (
+            name, type_id, industry_id, is_template,
+            client_view_users, client_view_branches, client_view_configuration
+        )
+        SELECT 'Manager', :tid, NULL, FALSE, TRUE, TRUE, TRUE
+        WHERE NOT EXISTS (SELECT 1 FROM user_role WHERE LOWER(TRIM(name)) = 'manager' AND industry_id IS NULL);
+    """), {"tid": client_type_id})
+
+    conn.execute(text("""
+        INSERT INTO user_role (name, type_id, industry_id, is_template)
+        SELECT 'User', :tid, NULL, FALSE
+        WHERE NOT EXISTS (SELECT 1 FROM user_role WHERE LOWER(TRIM(name)) = 'user' AND industry_id IS NULL);
     """), {"tid": client_type_id})
 
     # 6. Default Settings row

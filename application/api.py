@@ -164,6 +164,7 @@ from application.models import (
     balance_sheet,
     cash_flow_statement,
     city_master,
+    cnc_shopfloor,
     country_master,
     day_book_report,
     fuel_company,
@@ -213,3 +214,4 @@ app.include_router(tax_statement.router)
 app.include_router(cash_flow_statement.router)
 app.include_router(sales_register_report.router)
 app.include_router(shift_templates.router)
+app.include_router(cnc_shopfloor.router)
