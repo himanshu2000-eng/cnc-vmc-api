@@ -153,21 +153,29 @@ async def run_invoice_reminder_cron(request: Request):
     env["INVOICE_REMINDER_DRY_RUN"] = "1" if dry_run else "0"
 
     started = time.monotonic()
+    subprocess_kwargs = {
+        "cwd": project_root,
+        "env": env,
+        "stdout": asyncio.subprocess.PIPE,
+        "stderr": asyncio.subprocess.STDOUT,
+    }
+    if os.name != "nt":
+        subprocess_kwargs["start_new_session"] = True
+
     process = await asyncio.create_subprocess_exec(
         sys.executable,
         cron_path,
-        cwd=project_root,
-        env=env,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.STDOUT,
-        start_new_session=True,
+        **subprocess_kwargs,
     )
 
     try:
         output, _ = await asyncio.wait_for(process.communicate(), timeout=timeout_seconds)
     except asyncio.TimeoutError:
         try:
-            os.killpg(os.getpgid(process.pid), signal.SIGKILL)
+            if os.name != "nt":
+                os.killpg(os.getpgid(process.pid), signal.SIGKILL)
+            else:
+                process.kill()
         except ProcessLookupError:
             pass
         await process.wait()

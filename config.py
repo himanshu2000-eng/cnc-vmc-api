@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 # Database Configuration
 db_url = os.getenv(
     "DATABASE_URL",
-    "postgresql://localhost:5432/industry_erp_1",
+    "postgresql://industry_erp_1:industry_erp_1@127.0.0.1:5432/industry_erp_1",
 )
 min_db_connections = int(os.getenv("MIN_DB_CONNECTIONS", "0"))
 max_db_connections = int(os.getenv("MAX_DB_CONNECTIONS", "10"))
