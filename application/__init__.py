@@ -73,6 +73,7 @@ model_files = [
     "shift_templates",
     "rbac",
     "cnc_shopfloor",
+    "manufacturing",
 ]
 
 for _model_file in model_files:

@@ -173,6 +173,7 @@ from application.models import (
     industry_branch,
     industry_product_stock,
     ledger_types,
+    manufacturing,
     product_category,
     profit_and_loss,
     rbac,
@@ -217,3 +218,4 @@ app.include_router(sales_register_report.router)
 app.include_router(shift_templates.router)
 app.include_router(rbac.router)
 app.include_router(cnc_shopfloor.router)
+app.include_router(manufacturing.router)

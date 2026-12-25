@@ -71,6 +71,25 @@ PERMISSION_REGISTRY: list[tuple[str, str, str, str, str, bool]] = [
     ("cnc.break.manage", "cnc", "break", "manage", "Manage break records and downtime reasons", False),
     ("cnc.report.view", "cnc", "report", "view", "View production reports, job history and ETA summaries", False),
     ("cnc.permission.manage", "cnc", "permission", "manage", "Manage industry role permissions and user overrides", False),
+    # Configurable Manufacturing & Multi-Operation Routing permissions
+    ("manufacturing.job_type.view", "manufacturing", "job_type", "view", "View configurable manufacturing job types", False),
+    ("manufacturing.job_type.manage", "manufacturing", "job_type", "manage", "Create, edit and toggle manufacturing job types", False),
+    ("manufacturing.routing.view", "manufacturing", "routing", "view", "View routing templates and operation DAGs", False),
+    ("manufacturing.routing.manage", "manufacturing", "routing", "manage", "Create, edit and version routing templates and dependencies", False),
+    ("manufacturing.bom.view", "manufacturing", "bom", "view", "View bills of materials (BOM)", False),
+    ("manufacturing.bom.manage", "manufacturing", "bom", "manage", "Create, edit and version bills of materials (BOM)", False),
+    ("manufacturing.job.create", "manufacturing", "job", "create", "Create configurable manufacturing jobs", False),
+    ("manufacturing.job.edit", "manufacturing", "job", "edit", "Edit manufacturing job details and snapshots", False),
+    ("manufacturing.job.release", "manufacturing", "job", "release", "Confirm, release, hold or complete manufacturing jobs", False),
+    ("manufacturing.operation.assign", "manufacturing", "operation", "assign", "Assign machines and operators to job operations", False),
+    ("manufacturing.operation.execute", "manufacturing", "operation", "execute", "Start and stop assigned job operations", False),
+    ("manufacturing.operation.transfer", "manufacturing", "operation", "transfer", "Transfer partial or batch quantities between operations", False),
+    ("manufacturing.operation.reopen", "manufacturing", "operation", "reopen", "Reopen completed operations with audit trail", False),
+    ("manufacturing.material.receive", "manufacturing", "material", "receive", "Record customer material inward receipts", False),
+    ("manufacturing.material.issue", "manufacturing", "material", "issue", "Issue, consume or scrap manufacturing materials", False),
+    ("manufacturing.quality.inspect", "manufacturing", "quality", "inspect", "Record quality inspection dispositions and reinspections", False),
+    ("manufacturing.assembly.execute", "manufacturing", "assembly", "execute", "Consume BOM components and produce assemblies", False),
+    ("manufacturing.dispatch.manage", "manufacturing", "dispatch", "manage", "Create customer return challans and dispatches", False),
     # Reserved future namespace for Quality Management (inactive & ungranted by default).
     ("quality.inspection.view", "quality", "inspection", "view", "Reserved: view quality inspections", True),
     ("quality.inspection.create", "quality", "inspection", "create", "Reserved: record quality inspections", True),
@@ -81,7 +100,11 @@ PERMISSION_REGISTRY: list[tuple[str, str, str, str, str, bool]] = [
 ]
 
 ACTIVE_CNC_PERMISSION_KEYS: frozenset[str] = frozenset(
-    key for key, module, _, _, _, reserved in PERMISSION_REGISTRY if module == "cnc" and not reserved
+    key for key, module, _, _, _, reserved in PERMISSION_REGISTRY if module in {"cnc", "manufacturing"} and not reserved
+)
+
+ACTIVE_MFG_PERMISSION_KEYS: frozenset[str] = frozenset(
+    key for key, module, _, _, _, reserved in PERMISSION_REGISTRY if module == "manufacturing" and not reserved
 )
 
 ALL_PERMISSION_KEYS: frozenset[str] = frozenset(key for key, *_ in PERMISSION_REGISTRY)
@@ -93,7 +116,7 @@ RESERVED_PERMISSION_KEYS: frozenset[str] = frozenset(
 # Default configurable permissions seeded for each client role (keyed by lowercase role name).
 DEFAULT_ROLE_PERMISSIONS: dict[str, list[str]] = {
     "owner": sorted(ACTIVE_CNC_PERMISSION_KEYS),
-    "manager": sorted(ACTIVE_CNC_PERMISSION_KEYS - {"cnc.permission.manage"}),
+    "manager": sorted(ACTIVE_CNC_PERMISSION_KEYS - {"cnc.permission.manage", "manufacturing.job_type.manage"}),
     "supervisor": [
         "cnc.dashboard.view",
         "cnc.machine.view",
@@ -105,6 +128,16 @@ DEFAULT_ROLE_PERMISSIONS: dict[str, list[str]] = {
         "cnc.break.view",
         "cnc.break.manage",
         "cnc.report.view",
+        "manufacturing.job_type.view",
+        "manufacturing.routing.view",
+        "manufacturing.bom.view",
+        "manufacturing.job.release",
+        "manufacturing.operation.assign",
+        "manufacturing.operation.transfer",
+        "manufacturing.material.receive",
+        "manufacturing.material.issue",
+        "manufacturing.assembly.execute",
+        "manufacturing.dispatch.manage",
     ],
     # Existing legacy role "User" serves as the default Operator role.
     "user": [
@@ -115,6 +148,7 @@ DEFAULT_ROLE_PERMISSIONS: dict[str, list[str]] = {
         "cnc.session.start",
         "cnc.session.stop_own",
         "cnc.break.view",
+        "manufacturing.operation.execute",
     ],
     "quality inspector": [
         "cnc.dashboard.view",
@@ -123,6 +157,10 @@ DEFAULT_ROLE_PERMISSIONS: dict[str, list[str]] = {
         "cnc.session.view",
         "cnc.break.view",
         "cnc.report.view",
+        "manufacturing.job_type.view",
+        "manufacturing.routing.view",
+        "manufacturing.bom.view",
+        "manufacturing.quality.inspect",
     ],
 }
 

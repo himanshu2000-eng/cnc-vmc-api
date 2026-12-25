@@ -242,6 +242,33 @@ def seed_master_data(conn):
             WHERE NOT EXISTS (SELECT 1 FROM models WHERE model_name = :m)
         """), {"m": audit_model})
 
+    # Seed default configurable Manufacturing Job Types (idempotent, system templates).
+    from services.manufacturing_service import DEFAULT_JOB_TYPES
+
+    for jt in DEFAULT_JOB_TYPES:
+        conn.execute(text("""
+            INSERT INTO mfg_job_type (
+                industry_id, code, name, description, is_active, is_system,
+                material_ownership_policy, requires_customer_inward, requires_bom,
+                requires_routing, requires_quality_inspection, assembly_enabled,
+                partial_transfer_enabled, finished_goods_enabled,
+                delivery_mode, billing_mode, version, created_at, updated_at
+            )
+            SELECT NULL, :code, :name, :desc, TRUE, TRUE,
+                :own, :inward, :bom, :routing, :qi, :asm, :partial, :fg,
+                :delivery, :billing, 1, now(), now()
+            WHERE NOT EXISTS (
+                SELECT 1 FROM mfg_job_type WHERE industry_id IS NULL AND code = :code
+            )
+        """), {
+            "code": jt["code"], "name": jt["name"], "desc": jt["description"],
+            "own": jt["material_ownership_policy"], "inward": jt["requires_customer_inward"],
+            "bom": jt["requires_bom"], "routing": jt["requires_routing"],
+            "qi": jt["requires_quality_inspection"], "asm": jt["assembly_enabled"],
+            "partial": jt["partial_transfer_enabled"], "fg": jt["finished_goods_enabled"],
+            "delivery": jt["delivery_mode"], "billing": jt["billing_mode"],
+        })
+
     perm_ids = {
         r[0]: r[1]
         for r in conn.execute(text("SELECT permission_key, id FROM permissions")).all()
@@ -254,14 +281,7 @@ def seed_master_data(conn):
         """), {"rn": role_name_lower}).scalar()
         if role_id is None:
             continue
-        # Only seed defaults for a role that does not yet have any role_permissions rows,
-        # so re-running init_db.py never overwrites customized production permissions.
-        existing_count = conn.execute(
-            text("SELECT COUNT(*) FROM role_permissions WHERE role_id = :rid"),
-            {"rid": role_id},
-        ).scalar_one()
-        if int(existing_count) > 0:
-            continue
+        # Only seed newly added permission keys without overwriting explicit denials.
         for pkey in perm_keys:
             pid = perm_ids.get(pkey)
             if pid is None:
